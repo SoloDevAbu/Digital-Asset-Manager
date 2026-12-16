@@ -24,7 +24,7 @@ jobs:
             installers: |
               src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
               src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
-          - os: macos-26
+          - os: macos-15
             target: aarch64-apple-darwin
             bundles: dmg
             installers: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
