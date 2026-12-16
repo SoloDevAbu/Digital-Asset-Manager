@@ -1,0 +1,87 @@
+name: Desktop checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+            installers: |
+              src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+              src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
+          - os: macos-15
+            target: aarch64-apple-darwin
+            bundles: dmg
+            installers: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@11.25.0
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.96.0
+          targets: ${{ matrix.target }}
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install chromium
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm test:e2e
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - name: Run Rust tests
+        run: |
+          mkdir -p reports
+          pnpm test:rust 2>&1 | tee reports/rust.log
+      - run: pnpm test:native
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checks-${{ matrix.target }}
+          path: |
+            reports/
+            test-results/
+          if-no-files-found: warn
+      - run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.target }}
+          path: ${{ matrix.installers }}
+          if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        with:
+          name: installers-${{ matrix.target }}
+          path: downloaded
+      - name: Compare downloaded installers with the build
+        env:
+          INSTALLERS: ${{ matrix.installers }}
+        run: |
+          while IFS= read -r pattern; do
+            [[ -n "$pattern" ]] || continue
+            installer=$(compgen -G "$pattern")
+            test -s "$installer"
+            downloaded=$(find downloaded -type f -name "$(basename "$installer")")
+            cmp "$installer" "$downloaded"
+            if [[ "$downloaded" == *.dmg ]]; then
+              hdiutil verify "$downloaded"
+            fi
+          done <<< "$INSTALLERS"

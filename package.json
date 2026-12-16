@@ -1,0 +1,42 @@
+{
+  "name": "digital-asset-manager",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:rust": "cargo test --locked --manifest-path src-tauri/Cargo.toml",
+    "test:native": "tauri build --debug --no-bundle --features native-smoke -- --locked && node scripts/native.mjs",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "@radix-ui/react-slot": "^1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2",
+    "tailwind-merge": "^3",
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "@tailwindcss/vite": "^4",
+    "@tauri-apps/cli": "^2",
+    "@testing-library/react": "^16",
+    "@testing-library/dom": "^10",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6",
+    "jsdom": "^28",
+    "tailwindcss": "^4",
+    "typescript": "^5.9",
+    "vite": "^8",
+    "vitest": "^4"
+  }
+}
