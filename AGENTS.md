@@ -1,9 +1,7 @@
-# Digital Asset Manager development
+# Digital Asset Manager
 
-Keep work limited to environment verification until the owner approves core features. Preserve offline operation, local assets and the restrictive production CSP. Keep the native-smoke feature out of distributed binaries.
+Phase 1 covers portable local libraries, virtual browsing, metadata inspection and settings. Keep full import, organization tools, AI, editing, playback and moodboards for later phases. All runtime processing stays local. Preserve CSP, native session isolation and bounded caches. Never distribute fixture assets, smoke hooks or profiling code.
 
-Use the existing isolated Cloud checkout. Create a worktree only on explicit request. In Cloud, run `source /workspace/.dam/activate` in each Bash shell. Use pnpm 11.25.0, Node 24 and Rust 1.96.0. Keep both lockfiles in sync with deliberate dependency changes.
+Use the existing isolated Cloud checkout. Create a worktree only on explicit request. In Cloud run `source /workspace/.dam/activate` per Bash shell. Use Node 24, pnpm 11.25.0 and Rust 1.96.0. Keep lockfiles synchronized. Start a browser preview with `pnpm dev --host 0.0.0.0` on port 3000 or reuse an existing server. This preview uses simulated data. Exercise native libraries with the Rust tests and native smoke runner.
 
-Run `pnpm dev --host 0.0.0.0` on port 3000 for Cloud preview. Verify the Check setup button. Reuse an existing server when available.
-
-Before handoff run `pnpm build`, `pnpm test`, `pnpm test:e2e`, `cargo fmt --manifest-path src-tauri/Cargo.toml --check`, `pnpm test:rust` and `pnpm test:native`. Inspect the screenshot and logs in reports. Follow README.md for packaging and GitHub Actions diagnostics. Report platform checks separately from Linux results.
+Run `pnpm build`, `pnpm test`, `pnpm test:e2e`, `cargo fmt --manifest-path src-tauri/Cargo.toml --check`, `pnpm test:rust` and `pnpm test:native` before handoff. Inspect reports and GitHub Actions results. See README.md and docs/architecture.md for fixture generation, benchmarks and migration invariants. Keep schema, rank indexes and FTS updates transactional.

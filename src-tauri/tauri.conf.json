@@ -10,15 +10,33 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "Digital Asset Manager", "width": 960, "height": 640 }],
+    "windows": [
+      {
+        "title": "Digital Asset Manager",
+        "width": 1380,
+        "height": 890,
+        "minWidth": 800,
+        "minHeight": 560
+      }
+    ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'",
-      "devCsp": "default-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:3000"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; img-src 'self' blob: data:",
+      "devCsp": "default-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:3000; img-src 'self' blob: data:"
     }
   },
   "bundle": {
     "active": true,
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "windows": { "webviewInstallMode": { "type": "offlineInstaller" } }
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller"
+      }
+    }
   }
 }

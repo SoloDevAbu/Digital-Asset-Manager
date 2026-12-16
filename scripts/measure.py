@@ -1,0 +1,68 @@
+"""Measure a generated catalog on Linux with psutil. See docs/performance.md."""
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import threading
+import time
+
+import psutil
+
+root = Path(sys.argv[1]).resolve()
+if not (root / ".dam-fixture").is_file():
+    sys.exit("Pass the path to a generated development library")
+start = time.monotonic()
+app = subprocess.Popen(
+    [os.environ["DAM_NATIVE_RUNNER"], "src-tauri/target/release/digital-asset-manager"],
+    env=dict(os.environ, DAM_TEST_LIBRARY=str(root)),
+    stdout=subprocess.PIPE,
+    text=True,
+)
+samples = []
+stage = "startup"
+passed = False
+
+
+def monitor():
+    # Sum RSS and proportional memory. Retain CPU deltas for exited processes.
+    previous = {}
+    consumed = 0
+    while app.poll() is None:
+        try:
+            parent = psutil.Process(app.pid)
+            rss = pss = 0
+            for proc in [parent] + parent.children(recursive=True):
+                if proc.name().startswith(("digital-asset", "WebKit")):
+                    rss += proc.memory_info().rss
+                    pss += proc.memory_full_info().pss
+                    times = proc.cpu_times()
+                    seconds = times.user + times.system
+                    consumed += seconds - previous.get(proc.pid, 0)
+                    previous[proc.pid] = seconds
+            if rss:
+                samples.append((stage, time.monotonic() - start, rss / 1048576,
+                                consumed, pss / 1048576))
+        except psutil.Error:
+            pass
+        time.sleep(.2)
+
+
+thread = threading.Thread(target=monitor)
+thread.start()
+for line in app.stdout:
+    if line.startswith("MARK "):
+        stage = line.strip()[5:]
+    if line.startswith("NATIVE_SMOKE_PASSED"):
+        passed = True
+    print(round(time.monotonic() - start, 3), line.strip(), flush=True)
+thread.join()
+for key in dict.fromkeys(s[0] for s in samples):
+    group = [s for s in samples if s[0] == key]
+    if len(group) > 1:
+        cpu = 100 * (group[-1][3] - group[0][3]) / (group[-1][1] - group[0][1])
+        print(key, "CPU %", round(cpu, 2), "mean/peak RSS MiB",
+              round(statistics.mean(s[2] for s in group), 1),
+              round(max(s[2] for s in group), 1), "PSS mean",
+              round(statistics.mean(s[4] for s in group), 1))
+sys.exit(app.wait() or int(not passed))

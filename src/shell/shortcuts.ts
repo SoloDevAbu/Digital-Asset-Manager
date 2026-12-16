@@ -1,0 +1,32 @@
+export const modifier = /Mac|iPhone|iPad/.test(navigator.platform)
+  ? "⌘"
+  : "Ctrl";
+export const shortcuts: Record<string, string> = {
+  Search: modifier + " K",
+  Settings: modifier + " ,",
+  "Toggle sidebar": modifier + " B",
+  "Toggle inspector": modifier + " I",
+  "Thumbnail size": modifier + " + / −",
+  "Navigate assets": "Arrow keys",
+  "Clear selection or close": "Esc",
+};
+export function shortcut(e: KeyboardEvent) {
+  if (e.defaultPrevented || e.isComposing || e.altKey) return;
+  const input =
+    e.target instanceof HTMLElement &&
+    e.target.closest("input,textarea,select,[contenteditable=true]");
+  if (e.key === "Escape") return "escape";
+  if (input) return;
+  if (!(modifier === "⌘" ? e.metaKey : e.ctrlKey)) return;
+  return (
+    {
+      k: "search",
+      ",": "settings",
+      b: "sidebar",
+      i: "inspector",
+      "=": "larger",
+      "+": "larger",
+      "-": "smaller",
+    } as Record<string, string>
+  )[e.key.toLowerCase()];
+}

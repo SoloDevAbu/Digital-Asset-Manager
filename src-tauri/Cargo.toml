@@ -9,6 +9,15 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.37", features = ["bundled", "hooks"] }
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tempfile = "3"
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 native-smoke = []
+bench-ui = []

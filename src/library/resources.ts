@@ -1,0 +1,191 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { Page, Query } from "./types";
+
+export class Lru<K, V> {
+  private values = new Map<K, V>();
+  private weight = 0;
+  constructor(
+    private limit: number,
+    private cost: (v: V) => number = () => 1,
+    private release?: (v: V) => void,
+  ) {}
+  get(key: K) {
+    const value = this.values.get(key);
+    if (value !== undefined) {
+      this.values.delete(key);
+      this.values.set(key, value);
+    }
+    return value;
+  }
+  set(key: K, value: V) {
+    const old = this.values.get(key);
+    if (old !== undefined) {
+      this.weight -= this.cost(old);
+      this.release?.(old);
+      this.values.delete(key);
+    }
+    this.values.set(key, value);
+    this.weight += this.cost(value);
+    while (this.weight > this.limit && this.values.size) {
+      const [first, item] = this.values.entries().next().value!;
+      this.values.delete(first);
+      this.release?.(item);
+      this.weight -= this.cost(item);
+    }
+  }
+  clear() {
+    if (this.release) this.values.forEach(this.release);
+    this.values.clear();
+    this.weight = 0;
+  }
+}
+export const PAGE = 80;
+let serial = 0;
+export class Pages {
+  cache = new Lru<number, Page>(12);
+  constructor(
+    public session: number,
+    public query: Query,
+  ) {}
+  async read(index: number) {
+    const cached = this.cache.get(index);
+    if (cached) return cached;
+    const request = ++serial;
+    const result = await invoke<Page>("page", {
+      session: this.session,
+      query: this.query,
+      request,
+      start: index * PAGE,
+      limit: PAGE,
+    });
+    if (request === serial) this.cache.set(index, result);
+    return result;
+  }
+}
+
+// Keep one URL per cached preview. Mounted tiles hold leases across LRU eviction.
+class CachedImage {
+  readonly url: string;
+  private leases = 1;
+  constructor(readonly blob: Blob) {
+    this.url = URL.createObjectURL(blob);
+  }
+  acquire() {
+    this.leases++;
+    return this.url;
+  }
+  release() {
+    if (--this.leases === 0) URL.revokeObjectURL(this.url);
+  }
+}
+
+type Task = {
+  key: number;
+  edge: number;
+  priority: number;
+  listeners: Set<(data: CachedImage | null) => void>;
+};
+export class Thumbs {
+  private cache: Lru<string, CachedImage>;
+  private queue = new Map<string, Task>();
+  private active = new Set<string>();
+  private closed = false;
+  private listeners = new Set<() => void>();
+  constructor(
+    private session: number,
+    private workers: number,
+    private disk: number,
+    memory: number,
+  ) {
+    this.cache = new Lru(
+      memory * 1048576,
+      (item) => Math.max(item.blob.size, 65536),
+      (item) => item.release(),
+    );
+  }
+  subscribe = (cb: () => void) => {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  };
+  pending = () => this.queue.size;
+  private notify() {
+    this.listeners.forEach((fn) => fn());
+  }
+  dispose() {
+    this.closed = true;
+    this.cache.clear();
+    this.queue.clear();
+  }
+  load(
+    key: number,
+    edge: number,
+    priority: number,
+    cb: (data: CachedImage | null) => void,
+  ) {
+    const id = key + ":" + edge;
+    const hit = this.cache.get(id);
+    if (hit) {
+      cb(hit);
+      return;
+    }
+    let task = this.queue.get(id);
+    if (!task) {
+      if (this.queue.size >= 256) {
+        cb(null);
+        return;
+      }
+      task = { key, edge, priority, listeners: new Set() };
+      this.queue.set(id, task);
+    }
+    task.priority = Math.max(priority, task.priority);
+    task.listeners.add(cb);
+    queueMicrotask(() => this.pump());
+    return () => {
+      task.listeners.delete(cb);
+      if (!task.listeners.size && !this.active.has(id)) {
+        this.queue.delete(id);
+        this.notify();
+      }
+    };
+  }
+  private pump() {
+    if (this.closed) return;
+    this.notify();
+    while (this.active.size < this.workers) {
+      let best: string | undefined;
+      for (const [id, t] of this.queue) {
+        if (
+          !this.active.has(id) &&
+          (!best || t.priority > this.queue.get(best)!.priority)
+        )
+          best = id;
+      }
+      if (!best) break;
+      this.active.add(best);
+      void this.run(best, this.queue.get(best)!);
+    }
+  }
+  private async run(id: string, task: Task) {
+    let data: CachedImage | null = null;
+    try {
+      const bytes = await invoke<ArrayBuffer>("thumbnail", {
+        session: this.session,
+        key: task.key,
+        edge: task.edge,
+        limit: this.disk,
+      });
+      if (!this.closed) {
+        data = new CachedImage(new Blob([bytes], { type: "image/jpeg" }));
+        this.cache.set(id, data);
+      }
+    } catch {
+      /* Missing previews use the tile fallback. */
+    }
+    if (!this.closed) task.listeners.forEach((cb) => cb(data));
+    this.active.delete(id);
+    this.queue.delete(id);
+    this.pump();
+  }
+}
