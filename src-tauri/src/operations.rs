@@ -1,0 +1,194 @@
+use crate::{
+    catalog::Info,
+    import::{self, Control, Report, Sources},
+    job, library, manage, storage, Reply, Shared, State,
+};
+use anyhow::{ensure, Context, Result};
+use std::{
+    path::PathBuf,
+    sync::{atomic::Ordering::SeqCst, Arc},
+};
+use tauri::{ipc::Channel, DragDropEvent, Emitter, Manager, Window, WindowEvent};
+
+pub fn event(window: &Window, event: &WindowEvent) {
+    let state = window.state::<Shared>();
+    match event {
+        WindowEvent::DragDrop(e) => {
+            let kind = match e {
+                DragDropEvent::Enter { .. } => "enter",
+                DragDropEvent::Leave => "leave",
+                DragDropEvent::Drop { paths, .. } => {
+                    *state.dropped.lock().unwrap() = paths.clone();
+                    "drop"
+                }
+                _ => return,
+            };
+            let _ = window.emit("library-drop", kind);
+        }
+        WindowEvent::CloseRequested { .. } => {
+            if let Some(ctrl) = state.task.lock().unwrap().as_ref() {
+                ctrl.set("cancel");
+            }
+        }
+        _ => (),
+    }
+}
+struct Lease<'a>(&'a State);
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        self.0.task.lock().unwrap().take();
+    }
+}
+fn reserve(s: &State, session: u64, ctrl: Arc<Control>) -> Result<(PathBuf, Lease<'_>)> {
+    s.with(session, |lib| {
+        let mut lock = s.task.lock().unwrap();
+        ensure!(lock.is_none(), "Another library operation is running");
+        *lock = Some(ctrl);
+        Ok((lib.root.clone(), Lease(s)))
+    })
+}
+fn choose(mode: &str, state: &State) -> Result<Option<Sources>> {
+    #[cfg(any(feature = "bench-ui", feature = "native-smoke"))]
+    if mode == "files" || mode == "folders" {
+        let path =
+            PathBuf::from(std::env::var_os("DAM_TEST_SOURCE").context("Missing smoke source")?);
+        return Ok(Some(Sources::Paths(vec![path])));
+    }
+    let dialog = rfd::FileDialog::new();
+    let paths = match mode {
+        "files" => dialog.set_title("Import files").pick_files(),
+        "folders" => dialog.set_title("Import folders").pick_folders(),
+        "drop" => Some(std::mem::take(&mut *state.dropped.lock().unwrap())),
+        "retry" => return Ok(state.retry.lock().unwrap().take().map(Sources::Retry)),
+        _ => anyhow::bail!("Unknown import source"),
+    };
+    Ok(paths.map(Sources::Paths))
+}
+
+#[tauri::command]
+pub async fn start_import(
+    state: tauri::State<'_, Shared>,
+    session: u64,
+    mode: String,
+    workers: usize,
+    progress: Channel<serde_json::Value>,
+) -> Reply<Option<(Report, Info)>> {
+    job(&state, move |s| {
+        let control = Arc::new(Control::default());
+        let (root, _lease) = reserve(s, session, control.clone())?;
+        let Some(sources) = choose(&mode, s)? else {
+            return Ok(None);
+        };
+        let mut count = 0;
+        let mut refreshed = std::time::Instant::now();
+        let mut report = import::run(&root, sources, workers, &control, |report| {
+            let info = if count != report.imported
+                && (count == 0 || refreshed.elapsed().as_millis() >= 600)
+            {
+                refreshed = std::time::Instant::now();
+                count = report.imported;
+                s.with(session, |lib| {
+                    lib.view = None;
+                    lib.info(session)
+                })
+                .ok()
+            } else {
+                None
+            };
+            let _ = progress.send(serde_json::json!([report, info]));
+        })?;
+        *s.retry.lock().unwrap() = report.retry.take();
+        let info = s.with(session, |lib| {
+            lib.view = None;
+            lib.info(session)
+        })?;
+        Ok(Some((report, info)))
+    })
+    .await
+}
+#[tauri::command]
+pub fn control_import(state: tauri::State<'_, Shared>, session: u64, action: String) -> Reply<()> {
+    if session != state.session.load(SeqCst) {
+        return Err("Library changed".into());
+    }
+    if let Some(control) = state.task.lock().unwrap().as_ref() {
+        control.set(&action);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn storage_info(state: tauri::State<'_, Shared>, session: u64) -> Reply<Info> {
+    job(&state, move |s| s.with(session, |lib| lib.info(session))).await
+}
+
+#[tauri::command]
+pub async fn manage_assets(
+    state: tauri::State<'_, Shared>,
+    session: u64,
+    action: String,
+    ids: Vec<i64>,
+    confirm: Option<bool>,
+) -> Reply<Info> {
+    job(&state, move |s| {
+        match action.as_str() {
+            "empty" | "delete" => {
+                ensure!(confirm == Some(true), "Confirm permanent deletion");
+                let (root, _lease) = reserve(s, session, Arc::default())?;
+                let mut db = library::writer(&root)?;
+                manage::purge(&root, &mut db, &ids, action == "empty")?;
+            }
+            "open" | "reveal" | "path" | "name" => {
+                let id = *ids.first().context("No selection")?;
+                let (path, name) = s.with(session, |lib| {
+                    let name: String =
+                        lib.db
+                            .query_row("SELECT name FROM assets WHERE id=?", [id], |r| r.get(0))?;
+                    Ok((
+                        if action == "name" {
+                            PathBuf::new()
+                        } else {
+                            storage::managed(&lib.root, &lib.db, id)?
+                        },
+                        name,
+                    ))
+                })?;
+                if action == "name" || action == "path" {
+                    let mut clip = s.clipboard.lock().unwrap();
+                    if clip.is_none() {
+                        *clip = Some(arboard::Clipboard::new()?);
+                    }
+                    clip.as_mut().unwrap().set_text(if action == "name" {
+                        name
+                    } else {
+                        path.to_string_lossy().into_owned()
+                    })?;
+                } else {
+                    manage::launch(&path, action == "reveal")?;
+                }
+            }
+            _ => s.with(session, |lib| manage::change(&mut lib.db, &ids, &action))?,
+        }
+        s.with(session, |lib| {
+            lib.view = None;
+            lib.info(session)
+        })
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn task_lease_blocks_a_second_writer_and_releases() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let state = State::default();
+        *state.active.lock().unwrap() = Some(library::create(tmp.path(), "Studio")?);
+        let (_, lease) = reserve(&state, 0, Arc::default())?;
+        assert!(reserve(&state, 0, Arc::default()).is_err());
+        drop(lease);
+        assert!(reserve(&state, 0, Arc::default()).is_ok());
+        Ok(())
+    }
+}

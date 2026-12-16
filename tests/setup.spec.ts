@@ -154,3 +154,21 @@ test("100K grid keeps a bounded viewport through resizing, zoom and navigation",
     page.getByRole("button", { name: "Show sidebar" }),
   ).toBeVisible();
 });
+
+test("import chooser, multi-selection", async ({ page }) => {
+  await page.addInitScript(preview, {
+    total: 1000,
+    photos: Array(16).fill(readFileSync("tests/fixtures/0.jpg", "base64")),
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("Choose folders");
+  await page.keyboard.press("Escape");
+  const tile = page.getByRole("option");
+  await tile.first().click();
+  await tile.nth(1).click({ modifiers: ["ControlOrMeta"] });
+  await expect(page.locator("footer")).toContainText("2 selected");
+  await page.getByRole("button", { name: "Clear selection" }).click();
+  await page.getByRole("button", { name: /Trash/ }).click();
+  await expect(page.locator("footer")).toContainText("0 selected");
+});

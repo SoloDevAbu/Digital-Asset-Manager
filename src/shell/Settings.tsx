@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Settings2,
   Sun,
@@ -13,7 +13,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { Icon } from "./controls";
 import { shortcuts } from "./shortcuts";
-import { count, date, type Library } from "../library/types";
+import { size, count, date, type Library } from "../library/types";
 import type { Change, Preferences } from "../library/preferences";
 import { Button } from "@/components/ui/button";
 
@@ -106,12 +106,26 @@ export function Settings({
   resetCache: () => void;
 }) {
   const [message, setMessage] = useState("");
-  async function trim(limit: number) {
+  const [usage, show] = useState<Library | null>(lib);
+  useEffect(() => {
+    if (tab === "Storage and Cache" && lib)
+      void invoke<Library>("storage_info", { session: lib.session })
+        .then(show)
+        .catch((e) => setMessage(String(e)));
+  }, [tab, lib?.session]);
+  async function trim(limit: number, rebuild = false) {
     if (!lib) return;
     try {
       await invoke("trim_cache", { session: lib.session, limit });
       resetCache();
-      setMessage(limit ? "Limit applied" : "Thumbnail cache cleared");
+      show(await invoke<Library>("storage_info", { session: lib.session }));
+      setMessage(
+        rebuild
+          ? "Rebuilding visible previews. Others rebuild as you browse."
+          : limit
+            ? "Limit applied"
+            : "Thumbnail cache cleared",
+      );
     } catch (e) {
       setMessage(String(e));
     }
@@ -205,9 +219,22 @@ export function Settings({
                 "Disk thumbnail cache",
                 [16, 64, 128, 256, 512, 1024, 2048],
               )}
+              {usage && (
+                <p>
+                  {size(usage.original_bytes ?? 0)} in managed originals ·{" "}
+                  {size(usage.cache_bytes ?? 0)} in thumbnails
+                </p>
+              )}
               <Button disabled={!lib} onClick={() => trim(0)}>
                 Clear thumbnails
               </Button>
+              <button
+                className="secondary"
+                disabled={!lib}
+                onClick={() => trim(0, true)}
+              >
+                Rebuild on demand
+              </button>
               <p role="status">{message}</p>
             </>
           )}

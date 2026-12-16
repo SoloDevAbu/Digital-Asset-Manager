@@ -36,7 +36,7 @@ const Tile = memo(function Tile({
   selected: boolean;
   index: number;
   cache: Thumbs;
-  choose: (s: Selection) => void;
+  choose: (s: Selection, extend?: boolean) => void;
   edge: number;
   priority: number;
 }) {
@@ -50,15 +50,19 @@ const Tile = memo(function Tile({
         e.currentTarget.parentElement
           ?.closest<HTMLElement>(".grid-scroll")
           ?.focus({ preventScroll: true });
-        choose({ asset: item, index });
+        choose({ asset: item, index }, e.ctrlKey || e.metaKey || e.shiftKey);
       }}
       tabIndex={-1}
       data-index={index}
+      data-managed={
+        item.preview != null && item.preview < 0 ? "true" : undefined
+      }
     >
       <div className="photo">
         <Preview
           cache={cache}
           source={item.preview}
+          format={item.format}
           priority={priority}
           edge={edge}
         />
@@ -70,23 +74,32 @@ const Tile = memo(function Tile({
       </div>
       <strong>{item.name}</strong>
       <small>
-        {item.format} <i /> {item.width} × {item.height}
+        {item.format} <i />{" "}
+        {item.width
+          ? item.width + " × " + item.height
+          : (item.bytes / 1024).toFixed(1) + " KB"}
       </small>
     </button>
   );
 });
 
 interface Props {
+  liveTotal: number;
   pages: Pages;
   cache: Thumbs;
   zoom: number;
   selection: Selection | null;
-  choose: (s: Selection | null) => void;
+  chosen: Map<number, Selection>;
+  onImport: () => void;
+  choose: (s: Selection | null, extend?: boolean) => void;
   total: number;
   setTotal: (n: number) => void;
   revision: number;
 }
 export function Grid({
+  liveTotal,
+  chosen,
+  onImport,
   pages,
   zoom,
   selection,
@@ -123,6 +136,28 @@ export function Grid({
   }, [stride, virtual]);
   const visible = virtual.getVirtualItems();
   const top = virtual.scrollOffset || 0;
+  // Preserve a stable window of assets when imports prepend the newest rows.
+  useLayoutEffect(() => {
+    const q = pages.query;
+    if (
+      !ready ||
+      q.scope !== "all" ||
+      q.order !== "added" ||
+      q.text ||
+      q.format
+    )
+      return;
+    if (top > 0 && total > 0) {
+      pages.pinned ??= total;
+    } else if (top === 0 && pages.pinned !== undefined) {
+      const changed = liveTotal > pages.pinned;
+      pages.pinned = undefined;
+      if (changed) {
+        pages.invalidate();
+        setRetry((n) => n + 1);
+      }
+    }
+  }, [top > 0, pages, ready, total, liveTotal, revision]);
   const view = virtual.scrollRect?.height || 600;
   const first = Math.max(
     0,
@@ -201,7 +236,9 @@ export function Grid({
     <div
       ref={ref}
       className="grid-scroll"
+      data-scope={pages.query.scope}
       role="listbox"
+      aria-multiselectable="true"
       aria-label="Assets"
       tabIndex={0}
       aria-activedescendant={
@@ -217,6 +254,11 @@ export function Grid({
         if (!(e.target as HTMLElement).closest("button")) choose(null);
       }}
     >
+      {pages.pinned !== undefined && liveTotal > pages.pinned && (
+        <button className="new-items" onClick={() => virtual.scrollToOffset(0)}>
+          ↑ Show {(liveTotal - pages.pinned).toLocaleString("en-US")} new
+        </button>
+      )}
       {error ? (
         <div className="empty" role="alert">
           {error}
@@ -240,9 +282,14 @@ export function Grid({
               </h2>
               <p>
                 {pages.query.scope === "all"
-                  ? "Import will be available in a future release."
+                  ? "Drop files or folders here to make local copies."
                   : "Choose another section to keep browsing."}
               </p>
+              {pages.query.scope === "all" && (
+                <button className="import" onClick={onImport}>
+                  Choose files or folders
+                </button>
+              )}
             </>
           )}
         </div>
@@ -267,11 +314,21 @@ export function Grid({
                     {item ? (
                       <Tile
                         item={item}
-                        selected={selection?.asset.id === item.id}
+                        selected={chosen.has(item.id)}
                         index={index}
                         cache={cache}
                         choose={choose}
-                        edge={height <= 268 ? 160 : 320}
+                        edge={
+                          item.preview && item.preview < 0
+                            ? height <= 192
+                              ? 128
+                              : height <= 320
+                                ? 256
+                                : 512
+                            : height <= 268
+                              ? 160
+                              : 320
+                        }
                         priority={
                           row * height + offset + height > top &&
                           row * height + offset < top + view

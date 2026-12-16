@@ -21,7 +21,19 @@
     ],
     "security": {
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; img-src 'self' blob: data:",
-      "devCsp": "default-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:3000; img-src 'self' blob: data:"
+      "devCsp": "default-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:3000; img-src 'self' blob: data:",
+      "capabilities": [
+        {
+          "identifier": "local-drop",
+          "windows": [
+            "main"
+          ],
+          "permissions": [
+            "core:event:allow-listen",
+            "core:event:allow-unlisten"
+          ]
+        }
+      ]
     }
   },
   "bundle": {
@@ -37,6 +49,9 @@
       "webviewInstallMode": {
         "type": "offlineInstaller"
       }
-    }
+    },
+    "resources": [
+      "IMPORT-NOTICES.txt"
+    ]
   }
 }

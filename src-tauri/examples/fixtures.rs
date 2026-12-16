@@ -4,6 +4,8 @@
 mod catalog;
 #[path = "../src/library.rs"]
 mod library;
+#[path = "../src/storage.rs"]
+mod storage;
 use anyhow::{ensure, Result};
 use catalog::Query;
 use rusqlite::params;
@@ -143,6 +145,8 @@ pub fn generate(target: &Path, count: usize, photos: bool) -> Result<()> {
  SELECT row_number() OVER (ORDER BY trashed,added DESC,a.id DESC),a.name,
  (SELECT group_concat(t.name,' ') FROM asset_tags at JOIN tags t ON t.id=at.tag WHERE at.asset=a.id),m.description,a.id
  FROM assets a LEFT JOIN metadata m ON m.asset=a.id;
+ INSERT INTO archived(rowid,name,tags,description,asset,pos,untagged) SELECT asset,name,tags,description,asset,-asset-1,-asset-1 FROM search WHERE rowid>(SELECT total FROM counts WHERE scope='all');
+ DELETE FROM search WHERE rowid>(SELECT total FROM counts WHERE scope='all');
  INSERT INTO search(search) VALUES('optimize');
  ANALYZE;")?;
     tx.commit()?;

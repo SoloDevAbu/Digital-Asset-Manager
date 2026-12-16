@@ -57,7 +57,13 @@ export function Inspector({
       ) : (
         <div className="details">
           <div className="photo">
-            <Preview cache={cache} source={asset.preview} priority={3} />
+            <Preview
+              cache={cache}
+              source={asset.preview}
+              format={asset.format}
+              edge={asset.preview && asset.preview < 0 ? 512 : 320}
+              priority={3}
+            />
           </div>
           <div className="filename">
             <h2>{asset.name}</h2>
@@ -99,15 +105,54 @@ export function Inspector({
                     <dd>{asset.format}</dd>
                     <dt>Dimensions</dt>
                     <dd>
-                      {asset.width} × {asset.height} px
+                      {asset.width
+                        ? asset.width + " × " + asset.height + " px"
+                        : "—"}
                     </dd>
                     <dt>File size</dt>
                     <dd>{size(asset.bytes)}</dd>
                     <dt>Created</dt>
-                    <dd>{date(data.created)}</dd>
+                    <dd>{data.created ? date(data.created) : "Unavailable"}</dd>
                     <dt>Modified</dt>
-                    <dd>{date(data.modified)}</dd>
+                    <dd>
+                      {data.modified ? date(data.modified) : "Unavailable"}
+                    </dd>
+                    {data.digest && (
+                      <>
+                        <dt>Added</dt>
+                        <dd>{date(data.added)}</dd>
+                        <dt>MIME type</dt>
+                        <dd>{data.mime}</dd>
+                        {asset.width > 0 && (
+                          <>
+                            <dt>Aspect ratio</dt>
+                            <dd>
+                              {(asset.width / asset.height).toFixed(2)} ∶ 1
+                            </dd>
+                          </>
+                        )}
+                        <dt>Asset ID</dt>
+                        <dd>{asset.id}</dd>
+                        <dt>Processing</dt>
+                        <dd>{data.status}</dd>
+                        <dt>Thumbnail</dt>
+                        <dd>
+                          {asset.preview === null
+                            ? "Icon"
+                            : data.cached
+                              ? "Cached"
+                              : "On demand"}
+                        </dd>
+                      </>
+                    )}
                   </dl>
+                  {data.digest && (
+                    <details className="identity">
+                      <summary>Storage and SHA-256</summary>
+                      <p>{data.path}</p>
+                      <code>{data.digest}</code>
+                    </details>
+                  )}
                 </section>
                 <section>
                   <h3>Tags</h3>

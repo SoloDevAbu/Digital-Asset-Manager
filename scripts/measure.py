@@ -32,17 +32,19 @@ def monitor():
         try:
             parent = psutil.Process(app.pid)
             rss = pss = 0
+            io = 0
             for proc in [parent] + parent.children(recursive=True):
                 if proc.name().startswith(("digital-asset", "WebKit")):
                     rss += proc.memory_info().rss
                     pss += proc.memory_full_info().pss
+                    io += proc.io_counters().write_bytes
                     times = proc.cpu_times()
                     seconds = times.user + times.system
                     consumed += seconds - previous.get(proc.pid, 0)
                     previous[proc.pid] = seconds
             if rss:
                 samples.append((stage, time.monotonic() - start, rss / 1048576,
-                                consumed, pss / 1048576))
+                                consumed, pss / 1048576, io/1048576))
         except psutil.Error:
             pass
         time.sleep(.2)
@@ -64,5 +66,7 @@ for key in dict.fromkeys(s[0] for s in samples):
         print(key, "CPU %", round(cpu, 2), "mean/peak RSS MiB",
               round(statistics.mean(s[2] for s in group), 1),
               round(max(s[2] for s in group), 1), "PSS mean",
-              round(statistics.mean(s[4] for s in group), 1))
+              round(statistics.mean(s[4] for s in group), 1),
+              "writes MiB", round(group[-1][5]-group[0][5],2),
+              "peak CPU", round(max(100*(b[3]-a[3])/(b[1]-a[1]) for a,b in zip(group,group[1:])),1))
 sys.exit(app.wait() or int(not passed))

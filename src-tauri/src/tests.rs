@@ -91,3 +91,44 @@ fn thumbnails_regenerate_and_obey_budget() -> Result<()> {
     assert!(path.is_file());
     Ok(())
 }
+#[test]
+fn upgrade_original_catalog_with_trash_and_search() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for name in library::DIRS {
+        fs::create_dir(dir.path().join(name))?;
+    }
+    fs::write(
+        dir.path().join("library.json"),
+        r#"{"format":"digital-asset-manager","version":1}"#,
+    )?;
+    let db = rusqlite::Connection::open(dir.path().join("database/catalog.sqlite"))?;
+    db.execute_batch(include_str!("../migrations/001.sql"))?;
+    db.execute_batch("
+ INSERT INTO libraries VALUES(1,'Previous',0);
+ INSERT INTO assets VALUES(1,NULL,'Sky','originals/Sky','JPG',1,1,1,5,1,1,0,NULL),(2,NULL,'Bay','originals/Bay','JPG',1,1,1,4,1,1,1,NULL);
+ INSERT INTO positions VALUES('added',0,1),('untagged',0,1),('name',0,1);
+ INSERT INTO search(rowid,name,asset) VALUES(1,'Sky',1),(2,'Bay',2);
+ UPDATE counts SET total=1 WHERE scope!='favorites';")?;
+    drop(db);
+    let mut lib = open(dir.path())?;
+    let q = |scope: &str, text: &str| Query {
+        scope: scope.into(),
+        text: text.into(),
+        order: "added".into(),
+        format: String::new(),
+    };
+    assert_eq!(lib.page(q("all", "sky"), 0, 1)?.items[0].id, 1);
+    assert_eq!(lib.page(q("trash", "bay"), 0, 1)?.items[0].id, 2);
+    manage::change(&mut lib.db, &[2], "restore")?;
+    assert_eq!(lib.page(q("all", "bay"), 0, 1)?.items[0].id, 2);
+    Ok(())
+}
+#[test]
+fn concurrent_jobs_require_the_active_session() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let state = State::default();
+    *state.active.lock().unwrap() = Some(create(temp.path(), "Work")?);
+    state.session.store(10, SeqCst);
+    assert!(state.with(9, |_| Ok(())).is_err());
+    Ok(())
+}

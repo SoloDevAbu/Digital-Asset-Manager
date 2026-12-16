@@ -1,6 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod catalog;
+mod import;
 mod library;
+mod manage;
+mod media;
+mod operations;
+mod storage;
 #[cfg(test)]
 mod tests;
 mod thumbnails;
@@ -24,6 +29,10 @@ struct State {
     session: AtomicU64,
     latest: Arc<AtomicU64>,
     jobs: AtomicUsize,
+    task: Mutex<Option<Arc<import::Control>>>,
+    retry: Mutex<Option<fs::File>>,
+    dropped: Mutex<Vec<PathBuf>>,
+    clipboard: Mutex<Option<arboard::Clipboard>>,
 }
 type Shared = Arc<State>;
 type Reply<T> = Result<T, String>;
@@ -116,6 +125,10 @@ async fn library_action(
             .active
             .lock()
             .map_err(|_| anyhow::anyhow!("Library unavailable"))?;
+        ensure!(
+            state.task.lock().unwrap().is_none(),
+            "Wait for the library operation to finish or cancel the import"
+        );
         let session = state.session.load(SeqCst) + 1;
         let info = next.as_ref().map(|lib| lib.info(session)).transpose()?;
         if sandbox.is_none() {
@@ -130,6 +143,8 @@ async fn library_action(
         }
         state.session.store(session, SeqCst);
         state.latest.store(0, SeqCst);
+        *state.retry.lock().unwrap() = None;
+        state.dropped.lock().unwrap().clear();
         *active = next;
         Ok(info)
     })
@@ -142,11 +157,15 @@ async fn page(
     session: u64,
     request: u64,
     query: Query,
+    snapshot: Option<usize>,
     start: usize,
     limit: usize,
 ) -> Reply<Page> {
     if state.session.load(SeqCst) != session {
         return Err("Library changed".into());
+    }
+    if let Some(control) = state.task.lock().unwrap().as_ref() {
+        control.browsing.store(80, SeqCst);
     }
     state.latest.fetch_max(request, SeqCst);
     job(&state, move |s| {
@@ -155,7 +174,7 @@ async fn page(
             ensure!(latest.load(SeqCst) == request, "Cancelled");
             lib.db
                 .progress_handler(1000, Some(move || latest.load(SeqCst) != request));
-            let result = lib.page(query, start, limit);
+            let result = lib.page_at(query, start, limit, snapshot);
             lib.db.progress_handler(0, None::<fn() -> bool>);
             result
         })
@@ -192,11 +211,37 @@ async fn thumbnail(
     limit: i64,
 ) -> Reply<tauri::ipc::Response> {
     job(&state, move |s| {
-        let (root, previous) = s.with(session, |lib| {
-            Ok((lib.root.clone(), thumbnails::previous(&lib.db, key, edge)?))
+        let (root, previous, src) = s.with(session, |lib| {
+            Ok((
+                lib.root.clone(),
+                thumbnails::previous(&lib.db, key, edge)?,
+                if key < 0 {
+                    Some(storage::managed(
+                        &lib.root,
+                        &lib.db,
+                        key.checked_neg().context("Unknown key")?,
+                    )?)
+                } else {
+                    None
+                },
+            ))
         })?;
-        let (data, version, changed) = thumbnails::load(&root, key, edge, previous)?;
+        let (data, version, changed) = if let Some(path) = src {
+            thumbnails::load_file(&root, key, edge, previous, &path)?
+        } else {
+            thumbnails::load(&root, key, edge, previous)?
+        };
         s.with(session, |lib| {
+            if key < 0 {
+                ensure!(
+                    lib.db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM managed WHERE asset=?)",
+                        [-key],
+                        |r| r.get::<_, bool>(0)
+                    )?,
+                    "Asset removed"
+                );
+            }
             lib.store_thumb(
                 key,
                 edge,
@@ -213,7 +258,12 @@ async fn thumbnail(
 #[tauri::command]
 async fn trim_cache(state: tauri::State<'_, Shared>, session: u64, limit: i64) -> Reply<()> {
     job(&state, move |s| {
-        s.with(session, |lib| lib.trim(limit.clamp(0, 4096) * 1048576))
+        while !s.with(session, |lib| {
+            lib.trim_step(limit.clamp(0, 4096) * 1048576, 64)
+        })? {
+            std::thread::yield_now();
+        }
+        Ok(())
     })
     .await
 }
@@ -230,7 +280,9 @@ fn finish_smoke(app: AppHandle, report: String) {
 }
 
 fn main() {
-    let builder = tauri::Builder::default().manage(Arc::new(State::default()));
+    let builder = tauri::Builder::default()
+        .manage(Arc::new(State::default()))
+        .on_window_event(operations::event);
     #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
     let builder = builder.on_page_load(|window, payload| {
         if payload.event() == tauri::webview::PageLoadEvent::Finished {
@@ -238,6 +290,10 @@ fn main() {
             window
                 .eval("window.__benchmark = true")
                 .expect("Enable benchmark");
+            #[cfg(feature = "bench-ui")]
+            if std::env::var_os("DAM_TEST_SOURCE").is_some() {
+                window.eval("window.__importBench=true").unwrap();
+            }
             window
                 .eval(include_str!("../../scripts/webview.js"))
                 .expect("Start native checks");
@@ -251,6 +307,10 @@ fn main() {
             update,
             thumbnail,
             trim_cache,
+            operations::start_import,
+            operations::control_import,
+            operations::manage_assets,
+            operations::storage_info,
             #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
             finish_smoke
         ])

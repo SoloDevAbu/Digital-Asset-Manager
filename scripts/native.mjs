@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, copyFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const suffix = process.platform === "win32" ? ".exe" : "";
@@ -17,12 +17,26 @@ if (setup.status !== 0) throw new Error(setup.stderr || String(setup.error));
 process.on("exit", () =>
   rmSync(dir, { recursive: true, force: true, maxRetries: 3 }),
 );
+const source = resolve(dir, "Source");
+mkdirSync(source);
+for (let i = 0; i < 16; i++)
+  copyFileSync(
+    resolve("tests/fixtures", i + ".jpg"),
+    resolve(source, "Portfolio-" + i + ".jpg"),
+  );
+copyFileSync(resolve("tests/fixtures/0.jpg"), resolve(source, "Copy.jpg"));
 const result = spawnSync(wrapper || binary, wrapper ? [binary] : [], {
   encoding: "utf8",
-  env: { ...process.env, DAM_TEST_LIBRARY: library },
+  env: { ...process.env, DAM_TEST_LIBRARY: library, DAM_TEST_SOURCE: source },
   timeout: 60000,
   killSignal: "SIGKILL",
 });
+if (
+  !readFileSync(resolve(source, "Copy.jpg")).equals(
+    readFileSync("tests/fixtures/0.jpg"),
+  )
+)
+  throw new Error("Source modified");
 const output = [result.stdout, result.stderr, result.error, result.signal]
   .filter(Boolean)
   .join("\n");

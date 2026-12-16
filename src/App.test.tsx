@@ -86,3 +86,25 @@ test("typing keeps native editing shortcuts", () => {
   });
   expect(shortcut(key)).toBeUndefined();
 });
+
+import { SelectionBar } from "./assets/SelectionBar";
+import type { Selection } from "./library/types";
+test("emptying trash requires explicit confirmation", async () => {
+  const act = vi.fn().mockResolvedValue(undefined);
+  render(
+    <SelectionBar
+      selected={new Map<number, Selection>()}
+      trash
+      trashCount={2}
+      clear={() => {}}
+      act={act}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Empty Trash" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(act).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Empty Trash" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+  expect(act).toHaveBeenCalledWith("empty", true);
+  await screen.findByRole("button", { name: "Empty Trash" });
+});

@@ -67,6 +67,16 @@ jobs:
         if: runner.os == 'Linux'
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+      - name: Verify import smoke and fixture isolation
+        run: |
+          grep -q 'NATIVE_SMOKE_PASSED.*import, duplicate, trash, restore' reports/native.log
+          if grep -r -E 'Solstice Arches|/tests/fixtures/|DAM_TEST_SOURCE' dist; then
+            exit 1
+          fi
+      - name: Measure the import engine on manual Linux runs
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        run: |
+          cargo test --release --locked --manifest-path src-tauri/Cargo.toml --bin digital-asset-manager -- --ignored --nocapture 2>&1 | tee reports/import-benchmark.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

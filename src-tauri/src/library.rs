@@ -25,7 +25,9 @@ struct Manifest {
 
 pub struct Library {
     pub root: PathBuf,
+    _lock: fs::File,
     pub db: Connection,
+    pub revision: i64,
     pub view: Option<(crate::catalog::Query, Vec<i64>)>,
 }
 
@@ -55,10 +57,12 @@ pub fn create(parent: &Path, name: &str) -> Result<Library> {
     for dir in DIRS {
         fs::create_dir(root.join(dir))?;
     }
+    let lock = lock_library(&root)?;
     let mut db = Connection::open(root.join(DB))?;
     configure(&db)?;
     let tx = db.transaction()?;
     tx.execute_batch(SCHEMA)?;
+    tx.execute_batch(include_str!("../migrations/002.sql"))?;
     tx.execute("INSERT INTO libraries VALUES(1,?1,unixepoch())", [name])?;
     tx.commit()?;
     let file = fs::File::create_new(root.join("library.json"))?;
@@ -72,7 +76,9 @@ pub fn create(parent: &Path, name: &str) -> Result<Library> {
     Ok(Library {
         root,
         db,
+        revision: 0,
         view: None,
+        _lock: lock,
     })
 }
 
@@ -84,7 +90,7 @@ pub fn open(root: &Path) -> Result<Library> {
     for dir in DIRS {
         let dir = root.join(dir);
         ensure!(
-            dir.is_dir() && !dir.is_symlink(),
+            dir.is_dir() && !crate::storage::linked(&dir),
             "Missing or unsafe folder {}",
             dir.display()
         );
@@ -97,7 +103,7 @@ pub fn open(root: &Path) -> Result<Library> {
         "database/catalog.sqlite-journal",
     ] {
         ensure!(
-            !root.join(file).is_symlink(),
+            !crate::storage::linked(&root.join(file)),
             "Linked library files are unsupported"
         );
     }
@@ -109,19 +115,46 @@ pub fn open(root: &Path) -> Result<Library> {
         m.format == "digital-asset-manager" && m.version == 1,
         "Unknown library format"
     );
+    let lock = lock_library(root)?;
+    let mut db = writer(root)?;
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version == 1 {
+        let tx = db.transaction()?;
+        tx.execute_batch(include_str!("../migrations/002.sql"))?;
+        tx.commit()?;
+    }
+    crate::storage::recover(root, &db)?;
+    db.execute_batch("BEGIN IMMEDIATE; ROLLBACK;")?;
+    Ok(Library {
+        root: root.to_owned(),
+        db,
+        revision: 0,
+        view: None,
+        _lock: lock,
+    })
+}
+
+fn lock_library(root: &Path) -> Result<fs::File> {
+    let path = root.join("database/.dam-lock");
+    ensure!(!crate::storage::linked(&path), "Invalid lock file");
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    lock.try_lock().context("This library is already in use")?;
+    Ok(lock)
+}
+pub fn writer(root: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(root.join(DB), OpenFlags::SQLITE_OPEN_READ_WRITE)
         .context("Cannot open catalog for writing")?;
     let id: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(
-        id == 1145130289 && version == 1,
-        "Unsupported database version. Keep the original and check backups."
+        id == 1145130289 && matches!(version, 1 | 2),
+        "Unsupported catalog"
     );
     configure(&db)?;
-    db.execute_batch("BEGIN IMMEDIATE; ROLLBACK;")?;
-    Ok(Library {
-        root: root.to_owned(),
-        db,
-        view: None,
-    })
+    Ok(db)
 }
