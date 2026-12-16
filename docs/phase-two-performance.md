@@ -33,6 +33,21 @@ Generating and persisting 200 cold 256 px previews took 999 ms. The 200 disk hit
 
 A separate native desktop trial imported 10,000 distinct JPEGs into a 1,000-row fixture library while scrolling. It took 43.92 seconds under PRoot, averaged 30.1 frame callbacks per second and 154% CPU, peaked at 227% CPU and 433 MiB RSS, and wrote about 603 MiB including cache and database writes. Mean RSS over the next 15 seconds was 402 MiB. The grid was replacing rows while new files arrived. This motivated retaining the visible range and giving foreground work priority. Use the PR for the follow-up trial. The runs cover different rows after that change.
 
+## Follow-up measurements
+
+The final app code at cead910 retained the visible range while scrolling and prioritized foreground requests. The new 10,000-file desktop trial took 40.93 s with 1,622 frame callbacks (39.6 FPS). The app and WebKit averaged 146% CPU, peaked at 230% CPU and 403 MiB RSS and wrote 578.53 MiB for 279 MiB of JPEG input. Mean RSS rose from 296 MiB idle to 362 MiB during import and remained at 391 MiB over the following 15 seconds. Mean PSS for those stages was 200, 266 and 294 MiB respectively. Idle CPU in this particular trial averaged 1.74% with zero measured disk writes. The trial used 16 recurring photographs with unique JPEG comments. All 10,000 stored copies matched their source bytes and recorded SHA-256 digests. SQLite integrity and foreign key checks passed and staging was empty.
+
+The isolated Rust trial took 73 ms, 499 ms and 6.086 s to import 100, 1,000 and 10,000 files respectively. Duplicate passes took 120 ms, 521 ms and 4.313 s. Generating and storing 200 thumbnails took 982 ms, disk hits took 7.03 ms and eviction took 3.97 ms. A 24 MP synthetic PNG took 198 ms to resize. Cancellation returned in 0.46 ms. The three recycle trials took 99, 89 and 96 ms. In 100 encodes, JPEG took 204 ms with 12,743 mean bytes versus PNG at 53.8 ms and 86,493 bytes. The cache favors smaller JPEGs for opaque images and uses PNG for transparency.
+
+| Library | First tile | Ready images | FPS | Frame p95 | Mean jump | Selection | Idle CPU | Idle / peak browsing RSS | Idle PSS | Idle writes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100K cold | 1.864 s | 2.098 s | 58.4 | 26 ms | 47.5 ms | 33 ms | 0.61% | 297.6 / 392.1 MiB | 201.3 MiB | 0.0 MiB |
+| 100K warm | 1.873 s | 2.112 s | 59.2 | 24 ms | 44.1 ms | 23 ms | 1.12% | 296.0 / 399.0 MiB | 199.7 MiB | 0.0 MiB |
+| 500K cold | 1.71 s | 2.169 s | 56.8 | 28 ms | 46.7 ms | 33 ms | 0.61% | 303.5 / 407.9 MiB | 207.3 MiB | 0.0 MiB |
+| 500K warm | 1.954 s | 2.401 s | 58.6 | 25 ms | 45.8 ms | 32 ms | 0.8% | 297.7 / 421.1 MiB | 201.4 MiB | 0.0 MiB |
+
+The final 100K and 500K p95 reads took 0.255 and 0.322 ms respectively. The JPG queries took 4.93 and 20.55 ms. The [Phase 1 PR](https://github.com/SoloDevAbu/Digital-Asset-Manager/pull/2) records the baseline. Imports still reduce smoothness below target. Idle CPU varies across trials and memory remained above both targets. Longer soaks and profiling on real Windows and macOS displays are needed.
+
 ## Reproduce
 
 Use fresh directories. The example, generated files and benchmark scripts are excluded from production. The UI benchmark uses the same import command and a development-only source override. Run on a quiet host with sufficient space. The 10K desktop run uses about 300 MiB of input plus the managed copies, catalog and thumbnails.
