@@ -1,14 +1,24 @@
 import { memo, useEffect, useState } from "react";
-import { ImageOff, FileImage } from "lucide-react";
+import {
+  ImageOff,
+  FileImage,
+  FileText,
+  Archive,
+  Film,
+  Music,
+  Type,
+} from "lucide-react";
 import type { Thumbs } from "../library/resources";
 export const Preview = memo(function Preview({
   cache,
   source,
+  format,
   edge = 320,
   priority = 1,
 }: {
   cache: Thumbs;
   source: number | null;
+  format?: string;
   edge?: number;
   priority?: number;
 }) {
@@ -28,7 +38,25 @@ export const Preview = memo(function Preview({
       release?.();
     };
   }, [source, cache, edge]);
-  if (source === null) return <FileImage size={32} />;
+  if (source === null) {
+    const F = /^(MP4|MOV|MKV|WEBM|AVI)$/.test(format || "")
+      ? Film
+      : /^(WAV|FLAC|MP3|AAC|OGG|M4A)$/.test(format || "")
+        ? Music
+        : /^(OTF|TTF|WOFF2?)$/.test(format || "")
+          ? Type
+          : format === "ZIP"
+            ? Archive
+            : /^(PDF|AI|EPS|DOCX|PPTX)$/.test(format || "")
+              ? FileText
+              : FileImage;
+    return (
+      <div className="type-card">
+        <F />
+        <span>{format}</span>
+      </div>
+    );
+  }
   if (url === null)
     return <ImageOff size={28} aria-label="Preview unavailable" />;
   if (!url) return <span className="skeleton" />;

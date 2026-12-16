@@ -1,16 +1,15 @@
 use crate::library::Library;
 use anyhow::{ensure, Result};
-use image::{codecs::jpeg::JpegEncoder, ImageReader};
+
 use rusqlite::{params, Connection, OptionalExtension};
-use std::{
-    fs,
-    io::{Cursor, Write},
-    path::Path,
-    time::UNIX_EPOCH,
-};
+use std::{fs, io::Write, path::Path, time::UNIX_EPOCH};
 
 fn cache_file(root: &Path, key: i64, edge: u32) -> std::path::PathBuf {
-    root.join(format!("thumbnails/dam-v1-{key}-{edge}.jpg"))
+    if key < 0 {
+        root.join(format!("thumbnails/dam-v2-{key}-{edge}.bin"))
+    } else {
+        root.join(format!("thumbnails/dam-v1-{key}-{edge}.jpg"))
+    }
 }
 
 pub fn load(
@@ -19,20 +18,29 @@ pub fn load(
     edge: u32,
     previous: Option<String>,
 ) -> Result<(Vec<u8>, String, bool)> {
-    ensure!(matches!(edge, 160 | 320) && key >= 0, "Unknown thumbnail");
     let src = root.join(format!("previews/{key}.jpg"));
+    load_file(root, key, edge, previous, &src)
+}
+pub fn load_file(
+    root: &Path,
+    key: i64,
+    edge: u32,
+    previous: Option<String>,
+    src: &Path,
+) -> Result<(Vec<u8>, String, bool)> {
+    ensure!(matches!(edge, 128 | 160 | 256 | 320 | 512), "Unknown tier");
     let dest = cache_file(root, key, edge);
     for p in [
-        src.as_path(),
+        src,
         dest.as_path(),
         &root.join("previews"),
         &root.join("thumbnails"),
     ] {
-        ensure!(!p.is_symlink(), "Unsafe thumbnail path");
+        ensure!(!crate::storage::linked(p), "Unsafe thumbnail path");
     }
     let metadata = src.metadata()?;
     ensure!(
-        metadata.is_file() && metadata.len() <= 4_194_304,
+        metadata.is_file() && metadata.len() <= 128 << 20,
         "Invalid preview"
     );
     let version = format!(
@@ -40,22 +48,18 @@ pub fn load(
         metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos(),
         metadata.len()
     );
-    if previous.as_ref() == Some(&version) && dest.is_file() && dest.metadata()?.len() <= 512 * 1024
+    if previous.as_ref() == Some(&version)
+        && dest.is_file()
+        && dest.metadata()?.len() <= 2 * 1024 * 1024
     {
         let data = fs::read(dest)?;
-        if data.starts_with(&[255, 216]) && data.ends_with(&[255, 217]) {
+        if (data.starts_with(&[255, 216]) && data.ends_with(&[255, 217]))
+            || (data.starts_with(b"\x89PNG") && data.ends_with(b"IEND\xaeB\x60\x82"))
+        {
             return Ok((data, version, false));
         }
     }
-    let mut reader =
-        ImageReader::with_format(Cursor::new(fs::read(src)?), image::ImageFormat::Jpeg);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(2048);
-    limits.max_image_height = Some(2048);
-    reader.limits(limits);
-    let thumb = reader.decode()?.thumbnail(edge, edge);
-    let mut data = vec![];
-    JpegEncoder::new_with_quality(&mut data, 88).encode_image(&thumb)?;
+    let data = crate::media::render(src, edge)?;
     Ok((data, version, true))
 }
 
@@ -83,8 +87,11 @@ impl Library {
             self.db.execute("UPDATE thumbnails SET accessed=unixepoch() WHERE preview=? AND edge=? AND accessed<unixepoch()-60",params![key,edge])?;
             return Ok(());
         }
+        crate::storage::folder(&self.root.join("thumbnails"))?;
         let dst = cache_file(&self.root, key, edge);
-        let tx = self.db.transaction()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut temp = tempfile::NamedTempFile::new_in(self.root.join("thumbnails"))?;
         temp.write_all(data)?;
         if previous(&tx, key, edge)?.is_some() {
@@ -101,22 +108,25 @@ impl Library {
             params![key, edge, version, data.len()],
         )?;
         tx.commit()?;
-        self.trim(limit)
+        self.trim_step(limit, 32).map(|_| ())
     }
 
-    pub fn trim(&mut self, limit: i64) -> Result<()> {
+    pub fn trim_step(&mut self, limit: i64, mut batch: usize) -> Result<bool> {
         ensure!(
-            !self.root.join("thumbnails").is_symlink(),
+            !crate::storage::linked(&self.root.join("thumbnails")),
             "Invalid cache directory"
         );
         let mut size: i64 =
             self.db
                 .query_row("SELECT bytes FROM cache_usage WHERE id=1", [], |r| r.get(0))?;
         if size <= limit {
-            return Ok(());
+            return Ok(true);
         }
-        let tx = self.db.transaction()?;
-        while size > limit {
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        while size > limit && batch > 0 {
+            batch -= 1;
             let (key, edge, bytes): (i64, u32, i64) = tx.query_row(
                 "SELECT preview,edge,bytes FROM thumbnails ORDER BY accessed LIMIT 1",
                 [],
@@ -133,6 +143,20 @@ impl Library {
             size -= bytes;
         }
         tx.commit()?;
-        Ok(())
+        Ok(size <= limit)
     }
+}
+
+pub fn forget(root: &Path, db: &Connection, id: i64) -> Result<()> {
+    crate::storage::folder(&root.join("thumbnails"))?;
+    for edge in [128, 256, 512] {
+        if previous(db, -id, edge)?.is_some() {
+            let p = cache_file(root, -id, edge);
+            if !crate::storage::linked(&p) && p.is_file() {
+                fs::remove_file(p)?;
+            }
+        }
+    }
+    db.execute("DELETE FROM thumbnails WHERE preview=?", [-id])?;
+    Ok(())
 }

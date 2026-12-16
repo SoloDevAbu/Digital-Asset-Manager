@@ -1,0 +1,104 @@
+use super::{prepare::Prepared, Report};
+use crate::storage;
+use anyhow::{ensure, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+pub fn bump(db: &Connection, scope: &str, n: i64) -> Result<()> {
+    db.prepare_cached("INSERT INTO counts VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET total=total+excluded.total")?.execute(params![scope,n])?;
+    Ok(())
+}
+fn insert(db: &Connection, id: i64, f: &Prepared) -> Result<()> {
+    let path = storage::relative(&f.hash, &f.ext)?;
+    let format = f.ext.to_ascii_uppercase();
+    let m = &f.media;
+    db.prepare_cached("INSERT INTO assets(id,name,path,format,width,height,bytes,added,created,modified,preview) VALUES(?,?,?,?,?,?,?,unixepoch(),?,?,?)")?
+ .execute(params![id,f.name,path,format,m.width,m.height,f.bytes,f.created,f.modified,m.preview.then_some(-id)])?;
+    db.prepare_cached("INSERT INTO managed(asset,digest,ext,mime,status) VALUES(?,?,?,?,?)")?
+        .execute(params![
+            id,
+            f.hash,
+            f.ext,
+            m.mime,
+            if m.preview { "ready" } else { "original only" }
+        ])?;
+    db.prepare_cached("INSERT INTO positions VALUES('added',?1,?2),('untagged',?1,?2)")?
+        .execute(params![-id - 1, id])?;
+    db.prepare_cached("INSERT INTO search(rowid,name,asset) VALUES(?,?,?)")?
+        .execute(params![-id, f.name, id])?;
+    bump(db, &format!("format:{format}"), 1)?;
+    bump(db, "bytes", f.bytes as i64)?;
+    db.prepare_cached("DELETE FROM pending WHERE digest=?")?
+        .execute([&f.hash])?;
+    Ok(())
+}
+pub fn commit(
+    root: &Path,
+    db: &mut Connection,
+    batch: &mut Vec<(PathBuf, Prepared)>,
+    report: &mut Report,
+) -> Result<()> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut next: i64 = tx.query_row(
+        "SELECT max(last_id,coalesce((SELECT max(id) FROM assets),0)) FROM sequence",
+        [],
+        |r| r.get(0),
+    )?;
+    let mut seen = HashMap::new();
+    let mut ready = vec![];
+    for (source, file) in batch.drain(..) {
+        let existing = tx
+            .prepare_cached("SELECT asset FROM managed WHERE digest=?")?
+            .query_row([&file.hash], |r| r.get::<_, i64>(0))
+            .optional()?
+            .or_else(|| seen.get(&file.hash).copied());
+        if let Some(id) = existing {
+            report.duplicates += 1;
+            if report.matches.len() < 30 {
+                report.matches.push((file.name, id));
+            }
+            continue;
+        }
+        let dest = storage::target(root, &file.hash, &file.ext, true)?;
+        ensure!(!dest.try_exists()?, "Storage path already occupied");
+        tx.prepare_cached("INSERT INTO pending VALUES(?,?)")?
+            .execute(params![file.hash, file.ext])?;
+        next += 1;
+        seen.insert(file.hash.clone(), next);
+        ready.push((next, source, file, dest));
+    }
+    tx.commit()?;
+    if ready.is_empty() {
+        return Ok(());
+    }
+    // Journal first, then publish each file without replacing existing paths.
+    let mut saved = vec![];
+    for (id, source, mut file, dest) in ready {
+        if let Err(e) = file.file.take().unwrap().persist_noclobber(&dest) {
+            db.execute("DELETE FROM pending WHERE digest=?", [&file.hash])?;
+            report.failure(&source, &e.to_string());
+            continue;
+        }
+        saved.push((id, file));
+    }
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    for (id, file) in &saved {
+        insert(&tx, *id, file)?;
+    }
+    tx.execute("UPDATE sequence SET last_id=?, revision=revision+1", [next])?;
+    tx.execute(
+        "INSERT OR IGNORE INTO preferences VALUES('dynamic','1')",
+        [],
+    )?;
+    bump(&tx, "all", saved.len() as i64)?;
+    bump(&tx, "untagged", saved.len() as i64)?;
+    tx.commit()?;
+    report.imported += saved.len();
+    Ok(())
+}

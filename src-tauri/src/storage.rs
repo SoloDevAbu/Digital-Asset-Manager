@@ -1,0 +1,143 @@
+use anyhow::{ensure, Context, Result};
+use rusqlite::{params, Connection};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+pub fn relative(hash: &str, ext: &str) -> Result<String> {
+    ensure!(
+        hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+            && !ext.is_empty()
+            && ext.len() <= 12
+            && ext.bytes().all(|b| b.is_ascii_alphanumeric()),
+        "Invalid storage key"
+    );
+    Ok(format!("originals/{}/{hash}.{ext}", &hash[..2]))
+}
+pub fn folder(p: &Path) -> Result<()> {
+    ensure!(
+        !linked(p) && p.is_dir(),
+        "Unavailable or linked directory {}",
+        p.display()
+    );
+    Ok(())
+}
+pub fn linked(p: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        p.symlink_metadata()
+            .is_ok_and(|m| m.file_attributes() & 1024 != 0)
+    }
+    #[cfg(not(windows))]
+    {
+        p.is_symlink()
+    }
+}
+pub fn target(root: &Path, hash: &str, ext: &str, create: bool) -> Result<PathBuf> {
+    let path = root.join(relative(hash, ext)?);
+    folder(&root.join("originals"))?;
+    let dir = path.parent().unwrap();
+    if create && !dir.try_exists()? {
+        fs::create_dir(dir)?;
+    }
+    if dir.try_exists()? || linked(dir) {
+        folder(dir)?;
+    }
+    ensure!(!linked(&path), "Linked originals are unsupported");
+    Ok(path)
+}
+pub fn managed(root: &Path, db: &Connection, id: i64) -> Result<PathBuf> {
+    let (hash, ext, path): (String, String, String) = db
+        .query_row(
+            "SELECT digest,ext,path FROM managed JOIN assets ON asset=id WHERE id=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .context("No managed original")?;
+    ensure!(path == relative(&hash, &ext)?, "Unexpected original path");
+    let p = target(root, &hash, &ext, false)?;
+    ensure!(p.is_file(), "Original unavailable");
+    Ok(p)
+}
+pub fn staging(root: &Path) -> Result<PathBuf> {
+    folder(&root.join("originals"))?;
+    let stage = root.join("originals/.dam-staging");
+    if !stage.try_exists()? {
+        fs::create_dir(&stage)?;
+    }
+    folder(&stage)?;
+    Ok(stage)
+}
+pub fn cleanup(root: &Path, db: &Connection) -> Result<()> {
+    // Only interrupted writes or committed purges can leave an unowned key.
+    let mut stmt=db.prepare("SELECT digest,ext FROM pending WHERE NOT EXISTS(SELECT 1 FROM managed WHERE managed.digest=pending.digest)")?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (hash, ext) in rows {
+        let p = target(root, &hash, &ext, false)?;
+        if p.try_exists()? {
+            verify(&p, &hash)?;
+            fs::remove_file(p)?;
+        }
+        db.execute(
+            "DELETE FROM pending WHERE digest=? AND ext=?",
+            params![hash, ext],
+        )?;
+    }
+    Ok(())
+}
+pub fn recover(root: &Path, db: &Connection) -> Result<()> {
+    let stage = root.join("originals/.dam-staging");
+    if stage.try_exists()? {
+        folder(&stage)?;
+        for e in fs::read_dir(stage)? {
+            let e = e?;
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if e.file_type()?.is_file()
+                && name.starts_with("dam-")
+                && name.ends_with(".part")
+                && name.len() == 25
+            {
+                fs::remove_file(e.path())?;
+            }
+        }
+    }
+    cleanup(root, db)
+}
+pub fn hex(d: Sha256) -> String {
+    use std::fmt::Write;
+    d.finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            write!(s, "{b:02x}").unwrap();
+            s
+        })
+}
+
+pub fn verify(p: &Path, hash: &str) -> Result<()> {
+    ensure!(p.is_file(), "Unexpected file in managed storage");
+    let mut digest = Sha256::new();
+    let mut f = fs::File::open(&p)?;
+    let mut bytes = [0u8; 65536];
+    loop {
+        let n = f.read(&mut bytes)?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&bytes[..n]);
+    }
+    drop(f);
+    ensure!(
+        hex(digest) == hash,
+        "Modified managed copy preserved at {}",
+        p.display()
+    );
+    Ok(())
+}

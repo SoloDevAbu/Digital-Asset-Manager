@@ -1,5 +1,7 @@
 export interface Library {
   session: number;
+  cache_bytes?: number;
+  original_bytes?: number;
   name: string;
   path: string;
   created: number;
@@ -17,8 +19,15 @@ export interface Asset {
   bytes: number;
   preview: number | null;
   favorite: boolean;
+  trashed?: boolean;
 }
 export interface Detail {
+  added: number;
+  path: string;
+  digest?: string;
+  mime?: string;
+  status?: string;
+  cached: boolean;
   created: number;
   modified: number;
   description: string;

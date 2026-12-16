@@ -1,8 +1,14 @@
 # Digital Asset Manager
 
-A local desktop library for creative assets. Phase 1 supports creating, opening, closing and restoring libraries, browsing assets, prefix search, format filtering, sorting, ratings, favorites and inspection. The first view offers **New library** and **Open library**. Choose a parent folder when creating a library and the folder containing `library.json` when opening one. The library selector includes information and Close library.
+A local desktop library for creative assets. Phase 2 supports managed file and folder imports, Trash and restoration, creating, opening, closing and restoring libraries, browsing assets, prefix search, format filtering, sorting, ratings, favorites and inspection. The first view offers **New library** and **Open library**. Choose a parent folder when creating a library and the folder containing `library.json` when opening one. The library selector includes information and Close library.
 
-New libraries start empty. Import, other view modes, palette extraction, smart folders and moodboards are reserved for later phases. Generate a separate test library below to explore populated views. Assets and thumbnails stay local. No accounts, telemetry, external APIs, web fonts or runtime CDN access are needed.
+New libraries start empty. Open **Import** to choose multiple files or folders, or drop them anywhere in the desktop window. The app copies files into the selected library and skips identical content. Keep the source until you verify your copies. You can minimize the activity panel, pause, resume, retry errors or cancel. Completed copies remain in the library.
+
+Click to select. Hold Command on macOS or Ctrl on Windows and Linux to toggle more assets, up to 1,000. The floating selection bar opens the managed copy, reveals it in the file manager, copies its name or path, changes favorites and moves items to Trash. Open Trash to restore, delete selected copies permanently or empty it. Permanent deletion requires confirmation. External sources stay in place.
+
+**Before opening a Phase 1 library**, close the old app and back up the whole directory. Opening it upgrades the database transactionally. Use a backup to return to the previous version. One process at a time can hold a library open.
+
+See [Import and thumbnail architecture, format support and licensing](docs/imports.md) and [benchmark results](docs/phase-two-performance.md). Assets and thumbnails stay local. No accounts, telemetry, external APIs, web fonts or runtime CDN access are needed.
 
 ## Develop
 
@@ -20,7 +26,7 @@ pnpm exec playwright install chromium
 ```
 
 - Use `pnpm tauri dev` to launch the native app and Vite together. Stop any other Vite process using port 3000 first.
-- Use `pnpm dev` for the standalone browser preview. Its development-only in-memory adapter simulates 100,000 records. Library actions are temporary, and sorting and filters are approximations. Production builds omit this adapter.
+- Use `pnpm dev` for the standalone browser preview. Its development-only in-memory adapter simulates 100,000 records. Use the desktop app for file operations and drag-and-drop. Browser library actions are temporary, and sorting and filters are approximations. Production builds omit this adapter.
 - In the prepared Codex Cloud shell, run `source /workspace/.dam/activate` in each terminal, then `pnpm install --frozen-lockfile`. Use `pnpm dev --host 0.0.0.0` for Cloud preview. The Linux native tests use Xvfb, D-Bus, a local WebKitGTK tree, PRoot and jemalloc.
 - Use Settings to set appearance, reduced motion, reopening, thumbnail budgets and concurrency. Cmd on macOS or Ctrl elsewhere plus K searches, comma opens settings, B and I toggle panels and + or − resize tiles. Focus the grid to use arrows, Home and End. Escape clears selection or dismisses a dialog.
 
@@ -42,8 +48,8 @@ Choose 1000, 10000, 100000 or 500000. Use `metadata` instead of `photos` to skip
 | `pnpm test` | Vitest components, settings, caches, queue and layout |
 | `pnpm test:e2e` | After building, Playwright serves dist on 4173 with an injected test bridge, tests offline interaction and captures screenshots |
 | `cargo fmt --manifest-path src-tauri/Cargo.toml --check` | Rust formatting |
-| `pnpm test:rust` | Library, migration, persistence, cache and 100K database tests |
-| `pnpm test:native` | Builds a temporary test catalog and an instrumented debug binary, exercises the actual webview and Rust IPC and saves reports/native.log |
+| `pnpm test:rust` | Import, duplicate, cancellation, recovery, migration, cache, Trash and 100K database tests |
+| `pnpm test:native` | Builds a temporary test catalog and an instrumented debug binary, imports real JPEGs through the webview and Rust IPC, checks duplicate handling, Trash and restoration and saves reports/native.log |
 
 Reports include JUnit XML, PNGs and Playwright failure traces. Native smoke uses a graphical session or the Cloud runner. Native tests exercise DOM interaction inside the webview. Manual platform testing covers the operating system folder picker, installer UX and signing.
 

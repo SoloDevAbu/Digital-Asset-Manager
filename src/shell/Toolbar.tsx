@@ -24,6 +24,7 @@ import { type Preferences, type Change } from "../library/preferences";
 import { modifier } from "./shortcuts";
 
 interface Props {
+  onImport: () => void;
   title: string;
   lib: Library | null;
   query: Query;
@@ -39,6 +40,7 @@ interface Props {
   settings: (s: string) => void;
 }
 export function Toolbar({
+  onImport,
   title,
   lib,
   query,
@@ -93,7 +95,13 @@ export function Toolbar({
             <kbd>{modifier} K</kbd>
           )}
         </label>
-        <Icon label="Import" className="import" disabled icon={Plus}>
+        <Icon
+          label="Import"
+          className="import"
+          disabled={!lib}
+          onClick={onImport}
+          icon={Plus}
+        >
           Import
         </Icon>
         <i className="divider" />

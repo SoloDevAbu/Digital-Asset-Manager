@@ -14,8 +14,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.37", features = ["bundled", "hooks"] }
 rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "ico", "tiff"] }
 tempfile = "3"
+resvg = {version="0.51",default-features=false}
+sha2="0.11"
+walkdir="2"
+fs2="0.4"
+arboard= {version="3", default-features=false}
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   desktop:
     name: Desktop (${{ matrix.target }})
@@ -33,13 +34,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Install Linux desktop prerequisites
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
       - run: npm install --global pnpm@11.25.0
@@ -67,7 +68,17 @@ jobs:
         if: runner.os == 'Linux'
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-      - uses: actions/upload-artifact@v4
+      - name: Verify import smoke and fixture isolation
+        run: |
+          grep -q 'NATIVE_SMOKE_PASSED.*import, duplicate, trash, restore' reports/native.log
+          if grep -r -E 'Solstice Arches|/tests/fixtures/|DAM_TEST_SOURCE' dist; then
+            exit 1
+          fi
+      - name: Measure the import engine on manual Linux runs
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        run: |
+          cargo test --release --locked --manifest-path src-tauri/Cargo.toml --bin digital-asset-manager -- --ignored --nocapture 2>&1 | tee reports/import-benchmark.log
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: checks-${{ matrix.target }}
@@ -76,15 +87,25 @@ jobs:
             test-results/
           if-no-files-found: warn
       - run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.target }}
           path: ${{ matrix.installers }}
           if-no-files-found: error
-      - uses: actions/download-artifact@v4
-        with:
-          name: installers-${{ matrix.target }}
-          path: downloaded
+      - name: Download this run's installer archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: installers-${{ matrix.target }}
+        run: |
+          # The upload can finish before the archive is visible for download.
+          for delay in 0 5 15 30; do
+            sleep "$delay"
+            if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARCHIVE" --dir "attempt-$delay"; then
+              mv "attempt-$delay" downloaded
+              exit 0
+            fi
+          done
+          exit 1
       - name: Compare downloaded installers with the build
         env:
           INSTALLERS: ${{ matrix.installers }}

@@ -1,0 +1,217 @@
+pub mod commit;
+mod prepare;
+use crate::{library, storage};
+use anyhow::{ensure, Result};
+use serde::Serialize;
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, Seek, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+        mpsc::{sync_channel, RecvTimeoutError},
+        Condvar, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub struct Control {
+    paused: Mutex<bool>,
+    pub browsing: AtomicUsize,
+    wake: Condvar,
+    cancelled: AtomicBool,
+    pub discovered: AtomicUsize,
+    done: AtomicBool,
+}
+impl Control {
+    pub fn set(&self, action: &str) {
+        let mut p = self.paused.lock().unwrap();
+        *p = action == "pause";
+        if action == "cancel" {
+            self.cancelled.store(true, SeqCst)
+        }
+        self.wake.notify_all();
+    }
+    fn check(&self) -> Result<()> {
+        let guard = self.paused.lock().unwrap();
+        drop(
+            self.wake
+                .wait_while(guard, |p| *p && !self.cancelled.load(SeqCst))
+                .unwrap(),
+        );
+        ensure!(!self.cancelled.load(SeqCst), "Cancelled");
+        Ok(())
+    }
+}
+#[derive(Serialize, Default)]
+pub struct Report {
+    pub discovered: usize,
+    pub imported: usize,
+    pub duplicates: usize,
+    pub failed: usize,
+    pub matches: Vec<(String, i64)>,
+    pub errors: Vec<String>,
+    pub stage: &'static str,
+    pub scanned: bool,
+    #[serde(skip)]
+    pub retry: Option<File>,
+}
+impl Report {
+    fn failure(&mut self, path: &Path, reason: &str) {
+        self.failed += 1;
+        if self.errors.len() < 40 {
+            self.errors.push(format!("{} — {reason}", path.display()));
+        }
+        if let Some(file) = self.retry.as_mut() {
+            if let Ok(line) = serde_json::to_string(path) {
+                let _ = writeln!(file, "{line}");
+            }
+        }
+    }
+    fn snapshot(&mut self, control: &Control, stage: &'static str) {
+        self.scanned = control.done.load(SeqCst);
+        self.discovered = control.discovered.load(SeqCst);
+        self.stage = stage;
+    }
+}
+pub enum Sources {
+    Paths(Vec<PathBuf>),
+    Retry(File),
+}
+pub fn run(
+    root: &Path,
+    mut sources: Sources,
+    workers: usize,
+    control: &Control,
+    mut notify: impl FnMut(&Report),
+) -> Result<Report> {
+    let mut db = library::writer(root)?;
+    let stage = storage::staging(root)?;
+    let source_root = root.canonicalize()?;
+    if let Sources::Retry(file) = &mut sources {
+        file.rewind()?;
+    }
+    let mut report = Report {
+        retry: Some(tempfile::tempfile()?),
+        ..Default::default()
+    };
+    report.snapshot(control, "Discovering");
+    notify(&report);
+    thread::scope(|scope| -> Result<()> {
+        let (paths, inbox) = sync_channel(48);
+        let inbox = Mutex::new(inbox);
+        let (results, rx) = sync_channel(12);
+        scope.spawn(move || {
+            let iter: Box<dyn Iterator<Item = PathBuf>> = match sources {
+                Sources::Paths(list) => Box::new(list.into_iter()),
+                Sources::Retry(file) => Box::new(
+                    BufReader::new(file)
+                        .lines()
+                        .map_while(Result::ok)
+                        .filter_map(|s| serde_json::from_str(&s).ok()),
+                ),
+            };
+            prepare::discover(&source_root, iter, |p, e| {
+                if control.check().is_err() {
+                    return false;
+                }
+                control.discovered.fetch_add(1, SeqCst);
+                paths.send((p, e)).is_ok()
+            });
+            control.done.store(true, SeqCst);
+        });
+        let inbox = std::sync::Arc::new(inbox);
+        for lane in 0..workers.clamp(1, 2) {
+            let inbox = inbox.clone();
+            let stage = &stage;
+            let output = results.clone();
+            scope.spawn(move || loop {
+                if control.check().is_err() {
+                    break;
+                }
+                // Yield to visible preview work, then recover full throughput.
+                if control
+                    .browsing
+                    .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+                    .is_ok()
+                {
+                    thread::sleep(Duration::from_millis(if lane > 0 { 12 } else { 6 }));
+                }
+                let item = inbox.lock().unwrap().recv();
+                let Ok((path, err)) = item else { break };
+                let result = if let Some(e) = err {
+                    Err(anyhow::anyhow!(e))
+                } else {
+                    prepare::copy(&path, stage, control)
+                };
+                if output.send((path, result)).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(inbox);
+        drop(results);
+        let mut last = Instant::now();
+        let mut batch = Vec::with_capacity(32);
+        loop {
+            if control.cancelled.load(SeqCst) {
+                break;
+            }
+            let finished = match rx.recv_timeout(Duration::from_millis(150)) {
+                Ok((path, Ok(file))) => {
+                    batch.push((path, file));
+                    false
+                }
+                Ok((path, Err(e))) => {
+                    if !control.cancelled.load(SeqCst) {
+                        report.failure(&path, &format!("{e:#}"));
+                    }
+                    false
+                }
+                Err(RecvTimeoutError::Timeout) => false,
+                Err(RecvTimeoutError::Disconnected) => true,
+            };
+            if control.cancelled.load(SeqCst) {
+                break;
+            }
+            let tick = last.elapsed() >= Duration::from_millis(220);
+            if batch.len() >= 32 || tick || finished {
+                if let Err(e) = commit::commit(root, &mut db, &mut batch, &mut report) {
+                    control.set("cancel");
+                    return Err(e);
+                }
+            }
+            if finished {
+                break;
+            }
+            if tick {
+                report.snapshot(
+                    control,
+                    if *control.paused.lock().unwrap() {
+                        "Paused"
+                    } else if control.done.load(SeqCst) {
+                        "Copying"
+                    } else {
+                        "Discovering & copying"
+                    },
+                );
+                notify(&report);
+                last = Instant::now();
+            }
+        }
+        Ok(())
+    })?;
+    report.snapshot(
+        control,
+        if control.cancelled.load(SeqCst) {
+            "Cancelled"
+        } else {
+            "Complete"
+        },
+    );
+    Ok(report)
+}
+#[cfg(test)]
+mod tests;

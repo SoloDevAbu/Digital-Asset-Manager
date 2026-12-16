@@ -43,22 +43,33 @@ export const PAGE = 80;
 let serial = 0;
 export class Pages {
   cache = new Lru<number, Page>(12);
+  private fresh = new WeakSet<Page>();
+  pinned?: number;
+  invalidate() {
+    this.pinned = undefined;
+    this.fresh = new WeakSet<Page>();
+  }
   constructor(
     public session: number,
     public query: Query,
   ) {}
   async read(index: number) {
     const cached = this.cache.get(index);
-    if (cached) return cached;
+    if (cached && this.fresh.has(cached)) return cached;
+    const generation = this.fresh;
     const request = ++serial;
     const result = await invoke<Page>("page", {
       session: this.session,
       query: this.query,
       request,
+      snapshot: this.pinned,
       start: index * PAGE,
       limit: PAGE,
     });
-    if (request === serial) this.cache.set(index, result);
+    if (request === serial && generation === this.fresh) {
+      this.cache.set(index, result);
+      generation.add(result);
+    }
     return result;
   }
 }
@@ -177,7 +188,11 @@ export class Thumbs {
         limit: this.disk,
       });
       if (!this.closed) {
-        data = new CachedImage(new Blob([bytes], { type: "image/jpeg" }));
+        data = new CachedImage(
+          new Blob([bytes], {
+            type: new Uint8Array(bytes)[0] === 137 ? "image/png" : "image/jpeg",
+          }),
+        );
         this.cache.set(id, data);
       }
     } catch {

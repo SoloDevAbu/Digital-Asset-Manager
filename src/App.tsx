@@ -1,3 +1,6 @@
+import { Imports } from "./import/Imports";
+import { SelectionBar } from "./assets/SelectionBar";
+import "./import/import.css";
 import {
   useCallback,
   useEffect,
@@ -68,7 +71,18 @@ export function App() {
   const [text, type] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const [total, setTotal] = useState(0);
-  const [selection, choose] = useState<Selection | null>(null);
+  const [chosen, setChosen] = useState(new Map<number, Selection>());
+  const selection = [...chosen.values()].at(-1) ?? null;
+  const choose = useCallback((next: Selection | null, extend = false) => {
+    setChosen((old) => {
+      const items = extend ? new Map(old) : new Map<number, Selection>();
+      if (next) {
+        if (items.has(next.asset.id)) items.delete(next.asset.id);
+        else if (items.size < 1000) items.set(next.asset.id, next);
+      }
+      return items;
+    });
+  }, []);
   const [revision, refresh] = useState(0);
   const [epoch, reset] = useState(0);
   const session = lib?.session || 0;
@@ -130,6 +144,27 @@ export function App() {
   useEffect(() => {
     if (prefs.reopen && isTauri()) void action("restore");
   }, []);
+  function apply(result: Library) {
+    setLib((old) => (old?.session === result.session ? result : old));
+    pages.invalidate();
+    refresh((n) => n + 1);
+  }
+  async function manage(action: string, confirm = false) {
+    try {
+      const result = await invoke<Library>("manage_assets", {
+        session,
+        action,
+        ids: [...chosen.keys()],
+        confirm,
+      });
+      if (!["name", "path", "open", "reveal"].includes(action)) {
+        apply(result);
+        choose(null);
+      }
+    } catch (e) {
+      fail(String(e));
+    }
+  }
   const update: Update = async (id, changes) => {
     try {
       const result = await invoke<Library>("update", {
@@ -138,11 +173,15 @@ export function App() {
         ...changes,
       });
       setLib((prev) => (prev?.session === session ? result : prev));
-      if (changes.favorite !== undefined) pages.cache.clear();
-      choose((old) => {
-        if (old?.asset.id !== id) return old;
-        if (scope === "favorites" && changes.favorite === false) return null;
-        return { ...old, asset: { ...old.asset, ...changes } };
+      if (changes.favorite !== undefined) pages.invalidate();
+      setChosen((prev) => {
+        const old = prev.get(id);
+        if (!old) return prev;
+        const next = new Map(prev);
+        if (scope === "favorites" && changes.favorite === false)
+          next.delete(id);
+        else next.set(id, { ...old, asset: { ...old.asset, ...changes } });
+        return next;
       });
       refresh((n) => n + 1);
     } catch (err) {
@@ -151,7 +190,7 @@ export function App() {
   };
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (dialog) return;
+      if (dialog || document.querySelector('[role="dialog"]')) return;
       switch (shortcut(e)) {
         case "search":
           search.current?.focus();
@@ -188,7 +227,7 @@ export function App() {
   }, [prefs, dialog]);
   const group = scope.startsWith("tag:") ? lib?.tags : lib?.folders;
   const title =
-    sections[scope] ||
+    (scope.startsWith("asset:") ? "Existing asset" : sections[scope]) ||
     group?.find(([id]) => scope.endsWith(":" + id))?.[1] ||
     "Assets";
   return (
@@ -217,6 +256,7 @@ export function App() {
         )}
         <main>
           <Toolbar
+            onImport={() => setDialog("import")}
             title={title}
             lib={lib}
             query={query}
@@ -249,6 +289,9 @@ export function App() {
               </div>
             ) : lib ? (
               <Grid
+                liveTotal={lib.counts.all}
+                chosen={chosen}
+                onImport={() => setDialog("import")}
                 key={JSON.stringify([session, query])}
                 pages={pages}
                 cache={cache}
@@ -306,12 +349,40 @@ export function App() {
           </div>
         </main>
       </div>
+      {lib && (
+        <>
+          <SelectionBar
+            key={session + ":" + scope + ":" + [...chosen.keys()].join(",")}
+            selected={chosen}
+            clear={() => choose(null)}
+            trash={scope === "trash"}
+            trashCount={lib.counts.trash}
+            act={manage}
+          />
+          <Imports
+            key={session}
+            session={session}
+            workers={prefs.workers}
+            open={dialog === "import"}
+            close={() => setDialog("")}
+            update={(result) => {
+              if (pages.pinned !== undefined)
+                setLib((old) =>
+                  old?.session === result.session ? result : old,
+                );
+              else apply(result);
+            }}
+            locate={(id) => go("asset:" + id)}
+            fail={fail}
+          />
+        </>
+      )}
       <footer>
         <span>
           <Database />
           {count(lib?.counts.all)} assets
         </span>
-        <span>{selection ? 1 : 0} selected</span>
+        <span>{chosen.size} selected</span>
         <span className="path" title={lib?.path}>
           {lib?.path || "No library open"}
         </span>
@@ -325,7 +396,8 @@ export function App() {
           close={() => setDialog("")}
         />
       ) : (
-        dialog && (
+        dialog &&
+        dialog !== "import" && (
           <Settings
             tab={dialog}
             setTab={setDialog}
