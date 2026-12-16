@@ -1,50 +1,259 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod catalog;
+mod library;
+#[cfg(test)]
+mod tests;
+mod thumbnails;
 
-#[tauri::command]
-fn check_setup() -> &'static str {
-    "Desktop check passed"
+use anyhow::{ensure, Context, Result};
+use catalog::{Detail, Info, Page, Query};
+use library::Library;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst},
+        Arc, Mutex,
+    },
+};
+use tauri::{AppHandle, Manager};
+
+#[derive(Default)]
+struct State {
+    active: Mutex<Option<Library>>,
+    session: AtomicU64,
+    latest: Arc<AtomicU64>,
+    jobs: AtomicUsize,
+}
+type Shared = Arc<State>;
+type Reply<T> = Result<T, String>;
+
+impl State {
+    fn with<T>(&self, session: u64, f: impl FnOnce(&mut Library) -> Result<T>) -> Result<T> {
+        let mut active = self
+            .active
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Restart the app to reopen this catalog"))?;
+        ensure!(session == self.session.load(SeqCst), "Library changed");
+        f(active.as_mut().context("Library closed")?)
+    }
 }
 
-#[cfg(feature = "native-smoke")]
+// Reject overflow before scheduling work on Tauri's blocking pool.
+async fn job<T: Send + 'static>(
+    state: &Shared,
+    work: impl FnOnce(&State) -> Result<T> + Send + 'static,
+) -> Reply<T> {
+    let state = state.clone();
+    state
+        .jobs
+        .fetch_update(SeqCst, SeqCst, |n| (n < 16).then_some(n + 1))
+        .map_err(|_| "Library busy. Try again.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = work(&state);
+        state.jobs.fetch_sub(1, SeqCst);
+        result.map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
-fn finish_smoke(app: tauri::AppHandle) {
-    println!("NATIVE_SMOKE_PASSED");
+async fn library_action(
+    app: AppHandle,
+    state: tauri::State<'_, Shared>,
+    action: String,
+    name: Option<String>,
+) -> Reply<Option<Info>> {
+    let settings = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    job(&state, move |state| {
+        let last = settings.join("last-library.json");
+        #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
+        let sandbox = {
+            let path = PathBuf::from(
+                std::env::var_os("DAM_TEST_LIBRARY").context("Choose an isolated test library")?,
+            );
+            ensure!(
+                path.join(".dam-fixture").is_file(),
+                "Expected a generated fixture library"
+            );
+            Some(path)
+        };
+        #[cfg(not(any(feature = "native-smoke", feature = "bench-ui")))]
+        let sandbox: Option<PathBuf> = None;
+        let next = match action.as_str() {
+            "restore" => {
+                if let Some(ref path) = sandbox {
+                    Some(library::open(path)?)
+                } else if last.try_exists()? {
+                    Some(library::open(&serde_json::from_slice::<PathBuf>(
+                        &fs::read(&last)?,
+                    )?)?)
+                } else {
+                    return Ok(None);
+                }
+            }
+            "close" => None,
+            "open" | "create" => {
+                let create = action == "create";
+                let dialog = rfd::FileDialog::new().set_title(if create {
+                    "Choose a parent folder for your new library"
+                } else {
+                    "Choose a library folder"
+                });
+                let Some(dir) = dialog.pick_folder() else {
+                    return Ok(None);
+                };
+                Some(if create {
+                    library::create(&dir, &name.context("Missing library name")?)?
+                } else {
+                    library::open(&dir)?
+                })
+            }
+            _ => anyhow::bail!("Unknown library action"),
+        };
+        let mut active = state
+            .active
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Library unavailable"))?;
+        let session = state.session.load(SeqCst) + 1;
+        let info = next.as_ref().map(|lib| lib.info(session)).transpose()?;
+        if sandbox.is_none() {
+            fs::create_dir_all(&settings)?;
+            if let Some(lib) = &next {
+                let temp = tempfile::NamedTempFile::new_in(settings)?;
+                serde_json::to_writer(temp.as_file(), &lib.root)?;
+                temp.persist(last)?;
+            } else if last.try_exists()? {
+                fs::remove_file(last)?;
+            }
+        }
+        state.session.store(session, SeqCst);
+        state.latest.store(0, SeqCst);
+        *active = next;
+        Ok(info)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn page(
+    state: tauri::State<'_, Shared>,
+    session: u64,
+    request: u64,
+    query: Query,
+    start: usize,
+    limit: usize,
+) -> Reply<Page> {
+    if state.session.load(SeqCst) != session {
+        return Err("Library changed".into());
+    }
+    state.latest.fetch_max(request, SeqCst);
+    job(&state, move |s| {
+        s.with(session, |lib| {
+            let latest = s.latest.clone();
+            ensure!(latest.load(SeqCst) == request, "Cancelled");
+            lib.db
+                .progress_handler(1000, Some(move || latest.load(SeqCst) != request));
+            let result = lib.page(query, start, limit);
+            lib.db.progress_handler(0, None::<fn() -> bool>);
+            result
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn detail(state: tauri::State<'_, Shared>, session: u64, id: i64) -> Reply<Detail> {
+    job(&state, move |s| s.with(session, |lib| lib.detail(id))).await
+}
+#[tauri::command]
+async fn update(
+    state: tauri::State<'_, Shared>,
+    session: u64,
+    id: i64,
+    favorite: Option<bool>,
+    stars: Option<u8>,
+) -> Reply<Info> {
+    job(&state, move |s| {
+        s.with(session, |lib| {
+            lib.update(id, favorite, stars)?;
+            lib.info(session)
+        })
+    })
+    .await
+}
+#[tauri::command]
+async fn thumbnail(
+    state: tauri::State<'_, Shared>,
+    session: u64,
+    key: i64,
+    edge: u32,
+    limit: i64,
+) -> Reply<tauri::ipc::Response> {
+    job(&state, move |s| {
+        let (root, previous) = s.with(session, |lib| {
+            Ok((lib.root.clone(), thumbnails::previous(&lib.db, key, edge)?))
+        })?;
+        let (data, version, changed) = thumbnails::load(&root, key, edge, previous)?;
+        s.with(session, |lib| {
+            lib.store_thumb(
+                key,
+                edge,
+                &version,
+                &data,
+                changed,
+                limit.clamp(16, 4096) * 1048576,
+            )
+        })?;
+        Ok(tauri::ipc::Response::new(data))
+    })
+    .await
+}
+#[tauri::command]
+async fn trim_cache(state: tauri::State<'_, Shared>, session: u64, limit: i64) -> Reply<()> {
+    job(&state, move |s| {
+        s.with(session, |lib| lib.trim(limit.clamp(0, 4096) * 1048576))
+    })
+    .await
+}
+
+#[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
+#[tauri::command]
+fn finish_smoke(app: AppHandle, report: String) {
+    if report.starts_with("MARK ") {
+        println!("{report}");
+        return;
+    }
+    println!("NATIVE_SMOKE_PASSED {report}");
     app.exit(0);
 }
 
 fn main() {
-    let builder = tauri::Builder::default();
-    #[cfg(feature = "native-smoke")]
-    let builder = builder
-        .invoke_handler(tauri::generate_handler![check_setup, finish_smoke])
-        .on_page_load(|window, payload| {
-            if payload.event() == tauri::webview::PageLoadEvent::Finished {
-                window.eval(r#"
-                    const check = setInterval(() => {
-                        const button = document.querySelector("button");
-                        if (!button) return;
-                        clearInterval(check);
-                        button.click();
-                        const verify = setInterval(async () => {
-                            if (document.querySelector('[role="status"]')?.textContent === 'Desktop check passed') {
-                                clearInterval(verify);
-                                document.title = "Native smoke passed";
-                                await window.__TAURI_INTERNALS__.invoke("finish_smoke");
-                            }
-                        }, 100);
-                    }, 100);
-                "#).expect("inject native smoke check");
-            }
-        });
-    #[cfg(not(feature = "native-smoke"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![check_setup]);
-
+    let builder = tauri::Builder::default().manage(Arc::new(State::default()));
+    #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
+    let builder = builder.on_page_load(|window, payload| {
+        if payload.event() == tauri::webview::PageLoadEvent::Finished {
+            #[cfg(feature = "bench-ui")]
+            window
+                .eval("window.__benchmark = true")
+                .expect("Enable benchmark");
+            window
+                .eval(include_str!("../../scripts/webview.js"))
+                .expect("Start native checks");
+        }
+    });
     builder
+        .invoke_handler(tauri::generate_handler![
+            library_action,
+            page,
+            detail,
+            update,
+            thumbnail,
+            trim_cache,
+            #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
+            finish_smoke
+        ])
         .run(tauri::generate_context!())
-        .expect("run desktop");
-}
-
-#[test]
-fn setup_command_returns_desktop_status() {
-    assert_eq!(check_setup(), "Desktop check passed");
+        .expect("Run desktop");
 }
