@@ -42,6 +42,9 @@
       );
       find('[aria-label="Settings"]').click();
       await wait('[role="dialog"]');
+      // Let WebKit finish pending blob loads before tearing down the webview.
+      await wait("footer .ready");
+      await Promise.all([...document.images].map((img) => img.decode()));
       await send("webview, library, preview, favorite, settings");
       return;
     }
@@ -83,6 +86,15 @@
       await mark("cycle" + cycle);
     }
     await sleep(7000);
+    await mark("end-check");
+    const total = Number(find("footer span").textContent.replace(/\D/g, ""));
+    grid = find(".grid-scroll");
+    grid.scrollTop = grid.scrollHeight;
+    const last = await wait('[data-index="' + (total - 1) + '"]');
+    const rect = last.getBoundingClientRect();
+    const bounds = grid.getBoundingClientRect();
+    if (rect.top >= bounds.bottom || rect.bottom <= bounds.top)
+      throw new Error("Final asset is outside the scroll viewport");
     durations.sort((a, b) => a - b);
     const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
     await send(
@@ -91,6 +103,7 @@
         fps: 1000 / avg(durations),
         p95: durations[Math.floor(0.95 * durations.length)],
         jump: avg(jumps),
+        finalIndex: last.dataset.index,
         images: document.images.length,
         rows: document.querySelectorAll(".asset-row").length,
       }),

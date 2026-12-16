@@ -75,7 +75,9 @@ test("thumbnail scheduler cancels abandoned tasks and prioritizes the inspector"
 test("large grids respect browser scroll limits", () => {
   const { rows, track } = layout(450, 320, 500000);
   expect(rows).toBe(500000);
-  expect(track).toBeLessThanOrEqual(8000000);
+  expect(track).toBe(32_000_000);
+  const desktop = layout(850, 188, 500000);
+  expect(desktop.track).toBe(desktop.rows * desktop.height);
 });
 test("typing keeps native editing shortcuts", () => {
   const key = new KeyboardEvent("keydown", { key: "b", ctrlKey: true });

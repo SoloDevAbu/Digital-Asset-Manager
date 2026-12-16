@@ -17,8 +17,9 @@ export function layout(width: number, zoom: number, total: number) {
   const side = Math.max(1, (width - 40 - 16 * (columns - 1)) / columns);
   const height = Math.ceil(side) + 64;
   const rows = Math.ceil(total / columns);
-  // Compress only the scroll track when a WebView cannot represent the full height.
-  const track = Math.min(8_000_000, height * rows);
+  // Stay below the 33,554,432px layout limit in Blink and WebKit. Premature
+  // compression multiplies the number of previews needed per wheel tick.
+  const track = Math.min(32_000_000, height * rows);
   return { columns, height, rows, track };
 }
 

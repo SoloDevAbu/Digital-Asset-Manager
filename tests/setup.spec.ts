@@ -60,6 +60,15 @@ test("local library browsing, interaction and settings work offline", async ({
   await shot("large");
   await page.setViewportSize({ width: 1024, height: 720 });
   await expect(tiles.first()).toBeVisible();
+  const zoom = page.getByRole("slider");
+  const originalZoom = await zoom.inputValue();
+  await zoom.press("End");
+  await grid.focus();
+  await grid.press("Home");
+  await expect(page.locator('[data-index="0"]')).toBeInViewport();
+  await grid.press("End");
+  await expect(page.locator('[data-index="499999"]')).toBeInViewport();
+  await zoom.fill(originalZoom);
   await page.setViewportSize({ width: 1440, height: 936 });
   await button("Settings").click();
   await page.getByRole("dialog").getByText("Appearance").click();
