@@ -1,6 +1,6 @@
 # Architecture
 
-See [Managed storage, import and preview engine](imports.md) for schema 2 and the [Phase 2 benchmark](phase-two-performance.md) for measurements.
+See [Phase 3 browsing and selection](browsing.md) for schema 3, [Managed storage, import and preview engine](imports.md) for schema 2 and the [Phase 2 benchmark](phase-two-performance.md) for measurements.
 
 ## Storage and recovery
 
@@ -8,7 +8,7 @@ Each library contains a versioned library.json, database/catalog.sqlite, origina
 
 Creation reserves a new folder exclusively, initializes the schema in a transaction, then writes the manifest. If interrupted, inspect the partial directory and retry with a new name. Existing folders are never initialization targets. Open validates directories, symlinks, manifest, application ID, writable access and schema version. Only after validating the next catalog does the app replace the active connection. Cancellation keeps the current library. Closing releases the connection and clears the saved path.
 
-The migrations are [001.sql](../src-tauri/migrations/001.sql) and [002.sql](../src-tauri/migrations/002.sql). SQLite uses foreign keys, WAL where supported, normal synchronous mode and a busy timeout. WAL provides transaction recovery. Unknown versions fail closed. Before future upgrades, close the app and copy the complete library including SQLite sidecars. Add one numbered transactional migration per version, advance user_version last, and test the old catalog against the new binary. For damage or failed upgrades, preserve the original, restore a known good copy to a separate directory and open that copy. The app has no scheduled backup or automated repair.
+The migrations are [001.sql](../src-tauri/migrations/001.sql), [002.sql](../src-tauri/migrations/002.sql) and [003.sql](../src-tauri/migrations/003.sql). SQLite uses foreign keys, WAL where supported, normal synchronous mode and a busy timeout. WAL provides transaction recovery. Unknown versions fail closed. Before future upgrades, close the app and copy the complete library including SQLite sidecars. Add one numbered transactional migration per version, advance user_version last, and test the old catalog against the new binary. For damage or failed upgrades, preserve the original, restore a known good copy to a separate directory and open that copy. The app has no scheduled backup or automated repair.
 
 ## Tables and indexes
 
@@ -22,8 +22,8 @@ The migrations are [001.sql](../src-tauri/migrations/001.sql) and [002.sql](../s
 ## Resource boundaries
 
 - Tauri schedules blocking work with a 16-job admission limit. Catalog access is serialized, with image decoding outside the database lock. A session token rejects stale work across libraries. A request counter and SQLite progress callback interrupt superseded page queries. Active decodes finish, and abandoned queued requests are removed. There is no permanent service or idle polling.
-- TanStack Virtual tracks viewport rows with one row of overscan per side. A proportional scroll track above 32 million CSS pixels handles WebView height limits. React keeps a selection and a 12-page LRU of 80-item responses. The IPC limit is 160 items. One filtered result vector in Rust holds up to 1,000,000 64-bit IDs or ranks. Direct browsing uses indexed ranges without an OFFSET. Sidebar folders and tags and inspector tags are capped at 100 each.
-- The thumbnail scheduler deduplicates work by size and preview, prioritizes the inspector and visible assets, caps the queue at 256 and defaults to two concurrent jobs. The encoded Blob cache defaults to 16 MiB. A cached image owns one shared object URL. Tiles release their references on unmount. Evicting the entry and releasing the last mounted reference revokes its URL. Each cache entry costs at least 64 KiB to bound the number of small items. WebView decoded surfaces are separate from this budget. The 160 and 320 pixel JPEG tiers derive from local previews with input limits. Temporary files and atomic persistence protect against torn writes. Disk budget defaults to 256 MiB per library. Managed images use the additional 128, 256 and 512 pixel tiers described in imports.md.
+- The shared viewport computes visible rows, filmstrip items and grouped offsets arithmetically. Masonry measures bounded bands using metadata. A proportional scroll track above 32 million CSS pixels handles WebView height limits. React subscribes to compact selection ranges and uses a 12-page LRU of 80-item responses. The IPC limit is 160 items. One filtered result vector in Rust holds up to 1,000,000 64-bit IDs or ranks. Direct browsing uses indexed ranges without an OFFSET. Sidebar folders and tags and inspector tags are capped at 100 each.
+- The thumbnail scheduler deduplicates work by size and preview, prioritizes the inspector and visible assets, caps the queue at 256 and defaults to two concurrent jobs. The encoded Blob cache defaults to 16 MiB. A cached image owns one shared object URL. Tiles release their references on unmount. Evicting the entry and releasing the last mounted reference revokes its URL. Each cache entry costs at least 64 KiB to bound the number of small items. WebView decoded surfaces are separate from this budget. The 160 and 320 pixel JPEG tiers derive from local previews with input limits. Temporary files and atomic persistence protect against torn writes. Disk budget defaults to 256 MiB per library. Managed images use the additional 128, 256 and 512 pixel tiers described in imports.md. Gallery requests up to 1,440 px for the selected item and two immediate neighbors.
 
 ## Direct dependencies and licenses
 
@@ -31,7 +31,7 @@ Pinned versions and transitive packages are recorded in pnpm-lock.yaml and src-t
 
 | License | Packages |
 | --- | --- |
-| MIT | React, React DOM, TanStack React Virtual, Radix Dialog and Slot, clsx, tailwind-merge, local shadcn/ui pattern, Vite, React Vite plugin, Tailwind CSS and its Vite plugin, Vitest, jsdom, Testing Library React and DOM, Node and React type definitions, pnpm, rusqlite, rfd |
+| MIT | React, React DOM, Radix Dialog and Slot, clsx, tailwind-merge, local shadcn/ui pattern, Vite, React Vite plugin, Tailwind CSS and its Vite plugin, Vitest, jsdom, Testing Library React and DOM, Node and React type definitions, pnpm, rusqlite, rfd |
 | MIT or Apache-2.0 | Tauri, tauri-build, Tauri API and CLI, serde, serde_json, anyhow, image, tempfile |
 | Apache-2.0 | TypeScript, Playwright Test, class-variance-authority |
 | ISC with inherited MIT notices | lucide-react |

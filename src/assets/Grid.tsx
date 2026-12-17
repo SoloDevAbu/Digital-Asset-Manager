@@ -1,353 +1,775 @@
 import {
-  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  type MouseEvent,
+  type PointerEvent,
 } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { Heart, Images, SearchX } from "lucide-react";
+import { Images, SearchX, ChevronDown, ChevronRight } from "lucide-react";
 import { Pages, PAGE, Thumbs } from "../library/resources";
-import type { Asset, Selection } from "../library/types";
-import { Preview } from "./Preview";
+import {
+  type Selection,
+  type Asset,
+  type Update,
+  count,
+} from "../library/types";
+import {
+  Picks,
+  includes,
+  union,
+  usePick,
+  type Span,
+} from "../library/selection";
+import type { Options } from "../shell/ViewOptions";
+import { ListHead, Stage, Tile } from "./Views";
+import { Context, type Target } from "./Context";
+import { Flow, type Cell } from "./layout";
+export { layout } from "./layout";
 
-export function layout(width: number, zoom: number, total: number) {
-  const columns = Math.max(1, Math.round((width - 26) / (zoom + 16)));
-  const side = Math.max(1, (width - 40 - 16 * (columns - 1)) / columns);
-  const height = Math.ceil(side) + 64;
-  const rows = Math.ceil(total / columns);
-  // Stay below the 33,554,432px layout limit in Blink and WebKit. Premature
-  // compression multiplies the number of previews needed per wheel tick.
-  const track = Math.min(32_000_000, height * rows);
-  return { columns, height, rows, track };
-}
-
-const Tile = memo(function Tile({
-  item,
-  selected,
-  index,
-  cache,
-  choose,
-  edge,
-  priority,
-}: {
-  item: Asset;
-  selected: boolean;
-  index: number;
-  cache: Thumbs;
-  choose: (s: Selection, extend?: boolean) => void;
-  edge: number;
-  priority: number;
-}) {
-  return (
-    <button
-      role="option"
-      aria-selected={selected}
-      title={item.name}
-      className="tile"
-      onClick={(e) => {
-        e.currentTarget.parentElement
-          ?.closest<HTMLElement>(".grid-scroll")
-          ?.focus({ preventScroll: true });
-        choose({ asset: item, index }, e.ctrlKey || e.metaKey || e.shiftKey);
-      }}
-      tabIndex={-1}
-      data-index={index}
-      data-managed={
-        item.preview != null && item.preview < 0 ? "true" : undefined
-      }
-    >
-      <div className="photo">
-        <Preview
-          cache={cache}
-          source={item.preview}
-          format={item.format}
-          priority={priority}
-          edge={edge}
-        />
-        {item.favorite && (
-          <span className="heart">
-            <Heart size={13} fill="currentColor" />
-          </span>
-        )}
-      </div>
-      <strong>{item.name}</strong>
-      <small>
-        {item.format} <i />{" "}
-        {item.width
-          ? item.width + " × " + item.height
-          : (item.bytes / 1024).toFixed(1) + " KB"}
-      </small>
-    </button>
-  );
-});
-
-interface Props {
+interface Props extends Options {
   liveTotal: number;
   pages: Pages;
   cache: Thumbs;
-  zoom: number;
-  selection: Selection | null;
-  chosen: Map<number, Selection>;
+  picks: Picks;
   onImport: () => void;
-  choose: (s: Selection | null, extend?: boolean) => void;
+  directImport: (mode: string) => void;
+  act: (action: string) => void;
+  update: Update;
   total: number;
   setTotal: (n: number) => void;
   revision: number;
 }
+
+const clamp = (n: number, max: number) =>
+  Math.min(Math.max(n, 0), Math.max(0, max));
+const same = (a: Span[], b: Span[]) =>
+  a.length === b.length &&
+  a.every(([s, e], i) => s === b[i][0] && e === b[i][1]);
+
 export function Grid({
   liveTotal,
-  chosen,
-  onImport,
   pages,
-  zoom,
-  selection,
-  choose,
+  prefs: p,
+  change,
+  picks,
   cache,
   total,
   setTotal,
   revision,
+  update,
+  act,
+  onImport,
+  directImport,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(800);
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
+  const pick = usePick(picks);
+  const [bounds, resize] = useState({ width: 800, height: 600 });
+  const [scroll, scrollTo] = useState(0);
+  const [error, fail] = useState("");
+  const [retry, reload] = useState(0);
   const [ready, setReady] = useState(false);
   const [, render] = useState(0);
-  const [target, setTarget] = useState<number | null>(null);
-  const { columns, height, rows, track } = layout(width, zoom, total);
-  const stride = track / Math.max(rows, 1);
-  const estimateSize = useCallback(() => stride, [stride]);
-  const virtual = useVirtualizer({
-    count: rows,
-    getScrollElement: () => ref.current,
-    estimateSize,
-    overscan: 1,
-  });
+  const [closed, collapse] = useState(new Set<string>());
+  const [context, menu] = useState<Target>();
+  const [target, aim] = useState<{ index: number; extend: boolean }>();
+  const [cursor, point] = useState(0);
+  const [zoom, settle] = useState(p.zoom);
+  const last = useRef<
+    | {
+        flow: Flow;
+        anchor: number;
+        delta: number;
+        end: boolean;
+        length: number;
+        scroll: number;
+      }
+    | undefined
+  >(undefined);
+  const latest = useRef({ update, change });
+  latest.current = { update, change };
+  const favorite = useCallback(
+    (asset: Asset) =>
+      latest.current.update(asset.id, { favorite: !asset.favorite }),
+    [],
+  );
+  const open = useCallback(
+    () => latest.current.change({ mode: "Gallery" }),
+    [],
+  );
+  const choose = useCallback(
+    (s: Selection, e: MouseEvent) => {
+      ref.current?.focus({ preventScroll: true });
+      picks.pick(s, pages.revision, e.shiftKey, e.metaKey || e.ctrlKey);
+      point(s.index);
+      aim(undefined);
+    },
+    [pages, picks],
+  );
+  const tilePrefs = useMemo(
+    () => p,
+    [p.mode, p.fields, p.widths, p.names, p.meta, p.badges],
+  );
+  const strip = p.mode === "Gallery";
+  const list = p.mode === "List";
+  const tableWidth = list ? p.fields.reduce((n, k) => n + p.widths[k], 0) : 0;
+  const flow = useMemo(
+    () =>
+      new Flow(
+        bounds.width,
+        bounds.height,
+        ready ? total : 0,
+        p,
+        pages.groups,
+        closed,
+      ),
+    [
+      pages,
+      ready,
+      total,
+      bounds,
+      p.mode,
+      p.zoom,
+      p.fit,
+      p.strip,
+      p.row,
+      p.gap,
+      p.compact,
+      p.names,
+      p.meta,
+      pages.groups,
+      closed,
+      revision,
+    ],
+  );
+  const logical = clamp(scroll * flow.scale, flow.length - flow.viewport);
+  const { cells, headers, needed } = flow.window(logical, pages.item);
+  const offset = scroll - logical;
+  const startOf = (c: Cell) => (strip ? c.left : c.top);
+  const sizeOf = (c: Cell) => (strip ? c.w : c.h);
+  const visible = (c: Cell) =>
+    startOf(c) + sizeOf(c) > logical && startOf(c) < logical + flow.viewport;
+  const current = flow.nearest(pick.focus?.index ?? cursor, 1);
+  const sole = pick.count === 1 && !pick.focus ? pick.spans[0][0] : undefined;
+  const resolved = sole !== undefined ? pages.item(sole) : undefined;
+  useLayoutEffect(() => {
+    if (sole !== undefined && resolved)
+      picks.pick({ asset: resolved, index: sole }, pages.revision);
+  }, [sole, resolved]);
+  const next = target && pages.item(target.index);
+  const position = (i: number) => flow.offset(i);
+  const setPosition = (y: number) => {
+    const next = clamp(y / flow.scale, flow.track - flow.viewport);
+    const node = ref.current!;
+    if (strip) node.scrollLeft = next;
+    else node.scrollTop = next;
+    scrollTo(next);
+  };
   useLayoutEffect(() => {
     const node = ref.current!;
-    const observer = new ResizeObserver(() => setWidth(node.clientWidth));
+    const measure = () =>
+      resize((b) =>
+        node.clientWidth === b.width && node.clientHeight === b.height
+          ? b
+          : { width: node.clientWidth, height: node.clientHeight },
+      );
+    const observer = new ResizeObserver(measure);
     observer.observe(node);
+    measure();
     return () => observer.disconnect();
-  }, []);
+  }, [strip, list]);
+  useEffect(() => {
+    const t = setTimeout(() => settle(p.zoom), 130);
+    return () => clearTimeout(t);
+  }, [p.zoom]);
   useLayoutEffect(() => {
-    virtual.measure();
-  }, [stride, virtual]);
-  const visible = virtual.getVirtualItems();
-  const top = virtual.scrollOffset || 0;
-  // Preserve a stable window of assets when imports prepend the newest rows.
+    const old = last.current;
+    if (target && next) {
+      const top = flow.offset(target.index);
+      if (target.index === total - 1) setPosition(flow.length);
+      else if (top < logical || top >= logical + flow.viewport)
+        setPosition(top - (flow.viewport - flow.step) / 2);
+    }
+    const focus = pick.focus?.index;
+    const changed =
+      old &&
+      (old.flow !== flow ||
+        (old.length !== flow.length && scroll === old.scroll));
+    let desired = logical;
+    if (changed && total && ready && !target) {
+      const index = clamp(old.anchor, total - 1);
+      const switchMode = old.flow.horizontal !== strip;
+      if (switchMode) {
+        ref.current!.scrollTop = 0;
+        ref.current!.scrollLeft = 0;
+        point(index);
+      }
+      desired = switchMode
+        ? position(index) - flow.viewport / 2 + flow.step / 2
+        : old.end
+          ? flow.length - flow.viewport
+          : position(index) + old.delta;
+      if (!old.flow.total) desired = 0;
+      desired = clamp(desired, flow.length - flow.viewport);
+      setPosition(desired);
+      if (old.flow.total && Math.abs(desired - logical) > 2) {
+        last.current = {
+          ...old,
+          flow,
+          length: flow.length,
+          scroll: desired / flow.scale,
+        };
+        return;
+      }
+    }
+    const onScreen = cells.filter(visible);
+    const first = onScreen.find((c) => c.index === focus) ?? onScreen[0];
+    const anchor = strip && current >= 0 ? current : (first?.index ?? 0);
+    last.current = {
+      scroll,
+      anchor,
+      delta: desired - position(anchor),
+      end: scroll > 0 && scroll + flow.viewport >= flow.track - 2,
+      flow,
+      length: flow.length,
+    };
+  });
+  const q = pages.query;
+  const pinned =
+    q.scope === "all" &&
+    !q.text &&
+    !q.format &&
+    !(q.order === "name" && q.direction === "asc" && !q.group);
   useLayoutEffect(() => {
-    const q = pages.query;
-    if (
-      !ready ||
-      q.scope !== "all" ||
-      q.order !== "added" ||
-      q.text ||
-      q.format
-    )
-      return;
-    if (top > 0 && total > 0) {
-      pages.pinned ??= total;
-    } else if (top === 0 && pages.pinned !== undefined) {
+    if (!pinned || !ready) return;
+    if (scroll > 0 && total > 0) pages.pinned ??= total;
+    else if (pages.pinned !== undefined) {
       const changed = liveTotal > pages.pinned;
       pages.pinned = undefined;
       if (changed) {
         pages.invalidate();
-        setRetry((n) => n + 1);
+        picks.clear();
+        reload((n) => n + 1);
       }
     }
-  }, [top > 0, pages, ready, total, liveTotal, revision]);
-  const view = virtual.scrollRect?.height || 600;
-  const first = Math.max(
-    0,
-    Math.floor(
-      (top / Math.max(1, track - view)) * Math.max(0, rows - view / height),
-    ) - 1,
-  );
-  const end = Math.min(rows, first + Math.ceil(view / height) + 3);
-  const startPage = Math.floor((first * columns) / PAGE);
-  const endPage = Math.max(startPage, Math.floor((end * columns - 1) / PAGE));
+  }, [scroll > 0, ready, total, liveTotal, pages, pinned, revision]);
+
+  const wanted = new Set<number>();
+  if (
+    !ready ||
+    (q.group && revision && pages.pinned === undefined && !pages.groups.length)
+  )
+    wanted.add(0);
+  if (sole !== undefined) wanted.add(Math.floor(sole / PAGE));
+  if (target) wanted.add(Math.floor(target.index / PAGE));
+  if (strip && current >= 0) wanted.add(Math.floor(current / PAGE));
+  for (const index of needed) wanted.add(Math.floor(index / PAGE));
+  if (!wanted.size) wanted.add(0);
+  const key = [...wanted].join(",");
 
   useEffect(() => {
     let alive = true;
-    setError("");
+    fail("");
     async function load() {
-      for (let i = startPage; i <= endPage; i++) {
-        const result = await pages.read(i);
+      if (q.group) wanted.add(0);
+      for (const page of wanted) {
+        const result = await pages.read(page);
         if (!alive) return;
         setTotal(result.total);
         setReady(true);
-        render((t) => t + 1);
-        if (result.total <= (i + 1) * PAGE) break;
+        render((v) => v + 1);
       }
     }
     load().catch((err) => {
-      if (alive) setError(String(err));
+      if (alive) fail(String(err));
     });
     return () => {
       alive = false;
     };
-  }, [pages, startPage, endPage, setTotal, retry, revision]);
-  const itemAt = (i: number) =>
-    pages.cache.get(Math.floor(i / PAGE))?.items[i % PAGE];
-  const next = target === null ? undefined : itemAt(target);
-  useEffect(() => {
-    if (next && target !== null) {
-      choose({ asset: next, index: target });
-      setTarget(null);
-    }
-  }, [target, next, choose]);
-  function navigate(key: string) {
-    if (!total) return;
-    const delta: Record<string, number> = {
-      ArrowRight: 1,
-      ArrowLeft: -1,
-      ArrowDown: columns,
-      ArrowUp: -columns,
-      Home: -total,
-      End: total,
-    };
-    if (!(key in delta)) return;
-    const index = Math.max(
-      0,
-      Math.min(total - 1, (target ?? selection?.index ?? -1) + delta[key]),
-    );
-    setTarget(index);
-    const offset = Math.floor(index / columns) * height;
-    const logical =
-      (top / Math.max(1, track - view)) * Math.max(0, rows * height - view);
-    if (offset < logical || offset + height > logical + view) {
-      virtual.scrollToOffset(
-        (Math.max(0, offset - (view - height) / 2) *
-          Math.max(0, track - view)) /
-          Math.max(1, rows * height - view),
+  }, [pages, key, revision, retry]);
+
+  useLayoutEffect(() => {
+    if (target && next) {
+      picks.pick(
+        { asset: next, index: target.index },
+        pages.revision,
+        target.extend,
       );
+      point(target.index);
+      aim(undefined);
+    }
+  }, [target, next]);
+  const large = strip && current >= 0 ? pages.item(current) : undefined;
+  useEffect(() => {
+    if (!strip || !large) return;
+    let stops: ((() => void) | undefined)[] = [];
+    const timer = setTimeout(() => {
+      stops = [current - 1, current + 1].map((i) => {
+        const neighbor = pages.item(i);
+        if (neighbor?.preview != null)
+          return cache.load(neighbor.preview, 1440, 0, () => {});
+      });
+    }, 160);
+    return () => {
+      clearTimeout(timer);
+      stops.forEach((stop) => stop?.());
+    };
+  }, [cache, large, current, strip, pages]);
+  function jump(i: number, extend = false) {
+    if (!ready || !total) return;
+    const index = flow.nearest(i, i < (pick.focus?.index ?? cursor) ? -1 : 1);
+    if (index < 0) return;
+    const y = position(index);
+    if (y < logical || y + flow.step > logical + flow.viewport)
+      setPosition(
+        index === total - 1 ? flow.length : y - (flow.viewport - flow.step) / 2,
+      );
+    aim({ index, extend });
+  }
+  useEffect(() => {
+    function keydown(e: KeyboardEvent) {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.altKey ||
+        context ||
+        document.querySelector('[role="dialog"],.popup') ||
+        (e.target as Element).closest?.(
+          "input,select,textarea,[contenteditable=true],[role=separator],.list-head",
+        )
+      )
+        return;
+      if (!ready || !total) return;
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key.toLowerCase() === "a") {
+          e.preventDefault();
+          const index = pick.focus?.index ?? cells.find(visible)?.index ?? 0;
+          const asset = pages.item(index);
+          picks.set(
+            [[0, total]],
+            pages.revision,
+            asset ? { asset, index } : undefined,
+            index,
+          );
+        }
+        return;
+      }
+      const cols = flow.columns;
+      const step = Math.max(1, Math.floor(flow.viewport / flow.step)) * cols;
+      const from = target?.index ?? pick.focus?.index ?? (strip ? current : -1);
+      const destinations: Record<string, number> = {
+        Home: 0,
+        End: total - 1,
+        PageDown: from + step,
+        PageUp: from - step,
+        ArrowLeft: from - 1,
+        ArrowRight: from + 1,
+        ArrowDown: from + cols,
+        ArrowUp: from - cols,
+      };
+      if (e.key in destinations) {
+        e.preventDefault();
+        let dest = destinations[e.key];
+        if (flow.masonry && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+          const c = cells.find((c) => c.index === from);
+          if (c)
+            dest =
+              cells
+                .filter(
+                  (b) =>
+                    b.left === c.left &&
+                    (e.key === "ArrowDown" ? b.top > c.top : b.top < c.top),
+                )
+                .sort(
+                  (a, b) => Math.abs(a.top - c.top) - Math.abs(b.top - c.top),
+                )[0]?.index ?? dest;
+        }
+        jump(dest, e.shiftKey);
+      } else if (e.key === "Escape") aim(undefined);
+    }
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  });
+  const drag = useRef<{
+    x: number;
+    y: number;
+    cx: number;
+    cy: number;
+    id: number;
+    active: boolean;
+    base: Span[];
+    past: Map<number, Cell>;
+    raf: number;
+  } | null>(null);
+  const marquee = useRef<HTMLDivElement>(null);
+  const cancelClick = useRef(false);
+  const live = useRef({ cells, flow });
+  live.current = { cells, flow };
+  function start(e: PointerEvent<HTMLDivElement>) {
+    cancelClick.current = false;
+    if (
+      e.button !== 0 ||
+      strip ||
+      !total ||
+      context ||
+      (e.target as HTMLElement).closest(
+        ".group-head,.list-head,.heart,.new-items",
+      )
+    )
+      return;
+    const box = ref.current!.getBoundingClientRect();
+    drag.current = {
+      x: e.clientX - box.left + ref.current!.scrollLeft,
+      y: e.clientY - box.top + logical - (list ? 36 : 0),
+      cx: e.clientX,
+      cy: e.clientY,
+      id: e.pointerId,
+      active: false,
+      base: e.metaKey || e.ctrlKey ? pick.spans : [],
+      past: new Map(),
+      raf: 0,
+    };
+  }
+  function draw() {
+    const d = drag.current,
+      node = ref.current,
+      rect = marquee.current;
+    if (!d || !node || !rect) return;
+    d.raf = 0;
+    const { cells, flow } = live.current;
+    const box = node.getBoundingClientRect(),
+      edge = list ? 36 : 0;
+    const x = d.cx - box.left + node.scrollLeft,
+      y = d.cy - box.top - edge + node.scrollTop * flow.scale;
+    const left = Math.min(x, d.x),
+      top = Math.min(y, d.y),
+      right = Math.max(x, d.x),
+      bottom = Math.max(y, d.y);
+    const a = clamp(top - node.scrollTop * flow.scale, node.clientHeight),
+      b = clamp(bottom - node.scrollTop * flow.scale, node.clientHeight);
+    Object.assign(rect.style, {
+      display: "block",
+      left: box.left + left - node.scrollLeft + "px",
+      top: box.top + edge + a + "px",
+      width: right - left + "px",
+      height: b - a + "px",
+    });
+    // Keep only a sliding window of exact rectangles. Older hits become
+    // compact intervals as auto-scroll leaves the current viewport.
+    for (const c of cells) d.past.set(c.index, c);
+    if (d.past.size > 1024) {
+      const archived: Span[] = [];
+      for (const [i, c] of d.past) {
+        if (d.past.size <= 768) break;
+        if (
+          c.top <= bottom &&
+          c.top + c.h >= top &&
+          c.left <= right &&
+          c.left + c.w >= left
+        )
+          archived.push([i, i + 1]);
+        d.past.delete(i);
+      }
+      d.base = union([...d.base, ...archived]);
+    }
+    const spans: Span[] = [...d.base];
+    let focus: Selection | undefined;
+    for (const [i, c] of d.past) {
+      if (c.top > bottom || c.top + c.h < top) {
+        d.past.delete(i);
+        continue;
+      }
+      if (c.left <= right && c.left + c.w >= left) {
+        spans.push([i, i + 1]);
+        const asset = pages.item(i);
+        if (asset) focus = { index: i, asset };
+      }
+    }
+    const next = union(spans);
+    if (next.length > 16384) {
+      end();
+      return;
+    }
+    if (!same(next, picks.read().spans)) picks.set(next, pages.revision, focus);
+    const speed =
+      d.cy > box.bottom - 40 ? 1 : d.cy < box.top + 40 + edge ? -1 : 0;
+    if (speed) {
+      node.scrollTop += speed * Math.max(1, 18 / flow.scale);
+      d.raf = requestAnimationFrame(draw);
     }
   }
-  const offset =
-    top - (Math.max(0, rows * height - view) * top) / Math.max(1, track - view);
-  const compressed = stride < height;
-  const rowIndexes = compressed
-    ? Array.from({ length: end - first }, (_, i) => first + i)
-    : visible.map((row) => row.index);
-  const active = selection ? itemAt(selection.index) : null;
+  function move(e: PointerEvent<HTMLDivElement>) {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.id) return;
+    if (!d.active && Math.hypot(e.clientX - d.cx, e.clientY - d.cy) > 5) {
+      d.active = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      cancelClick.current = true;
+    }
+    if (!d.active) return;
+    d.cx = e.clientX;
+    d.cy = e.clientY;
+    if (!d.raf) d.raf = requestAnimationFrame(draw);
+  }
+  function end() {
+    if (drag.current) cancelAnimationFrame(drag.current.raf);
+    drag.current = null;
+    if (marquee.current) marquee.current.style.display = "none";
+  }
+  useEffect(() => end, [flow]);
+  function popup(e: MouseEvent, asset?: Asset) {
+    e.preventDefault();
+    const tile = (e.target as Element).closest<HTMLElement>("[data-index]");
+    const index = tile ? Number(tile.dataset.index) : current;
+    const item = asset ?? (tile ? pages.item(index) : undefined);
+    if (item && (!includes(pick.spans, index) || pick.count === 1))
+      picks.pick({ asset: item, index }, pages.revision);
+    if (!item) picks.clear();
+    menu({ x: e.clientX, y: e.clientY, asset: item });
+  }
+  function command(action: string) {
+    if (action === "gallery") open();
+    else if (action === "info") change({ inspector: true });
+    else if (action === "delete")
+      document
+        .querySelector<HTMLButtonElement>(
+          '.selection-bar [aria-label="Delete permanently"]',
+        )
+        ?.click();
+    else act(action);
+  }
+  const edgeFor = (item: Asset) => {
+    const size = strip ? p.strip : list ? p.row : zoom;
+    const edge = size * Math.min(2, window.devicePixelRatio || 1);
+    return item.preview != null && item.preview < 0
+      ? edge <= 128
+        ? 128
+        : edge <= 256
+          ? 256
+          : 512
+      : edge <= 208
+        ? 160
+        : 320;
+  };
+  const active =
+    pick.focus && cells.some((c) => c.index === pick.focus?.index)
+      ? pick.focus.index
+      : undefined;
+  const filtered = q.text || q.format;
   return (
     <div
-      ref={ref}
-      className="grid-scroll"
-      data-scope={pages.query.scope}
-      role="listbox"
-      aria-multiselectable="true"
-      aria-label="Assets"
-      tabIndex={0}
-      aria-activedescendant={
-        active && selection ? "cell-" + selection.index : undefined
+      className={
+        "browser mode-" +
+        p.mode +
+        " fit-" +
+        p.fit +
+        (p.compact ? " compact" : "")
       }
-      onKeyDown={(e) => {
-        if (!e.metaKey && !e.ctrlKey && /^(Arrow|Home|End)/.test(e.key)) {
-          e.preventDefault();
-          navigate(e.key);
-        }
-      }}
-      onClick={(e) => {
-        if (!(e.target as HTMLElement).closest("button")) choose(null);
-      }}
     >
-      {pages.pinned !== undefined && liveTotal > pages.pinned && (
-        <button className="new-items" onClick={() => virtual.scrollToOffset(0)}>
-          ↑ Show {(liveTotal - pages.pinned).toLocaleString("en-US")} new
-        </button>
+      {strip && ready && total > 0 && (
+        <div className="stage-wrap" onContextMenu={(e) => popup(e, large)}>
+          <Stage
+            asset={large}
+            index={current}
+            total={total}
+            cache={cache}
+            move={jump}
+          />
+        </div>
       )}
-      {error ? (
-        <div className="empty" role="alert">
-          {error}
-          <button onClick={() => setRetry((r) => r + 1)}>Retry</button>
-        </div>
-      ) : ready && !total ? (
-        <div className="empty">
-          {pages.query.text || pages.query.format ? (
-            <>
-              <SearchX />
-              <h2>No matching assets</h2>
-              <p>Try a different search or file format.</p>
-            </>
-          ) : (
-            <>
-              <Images />
-              <h2>
-                {pages.query.scope === "all"
-                  ? "Your library is empty"
-                  : "No assets here yet"}
-              </h2>
-              <p>
-                {pages.query.scope === "all"
-                  ? "Drop files or folders here to make local copies."
-                  : "Choose another section to keep browsing."}
-              </p>
-              {pages.query.scope === "all" && (
-                <button className="import" onClick={onImport}>
-                  Choose files or folders
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      ) : (
-        <div className="canvas" style={{ height: track || height }}>
-          {(ready ? rowIndexes : [0, 1]).map((row) => (
+      <div
+        ref={ref}
+        className="grid-scroll"
+        role="listbox"
+        data-requests={pages.requests}
+        data-hits={cache.hits}
+        data-thumbnails={cache.requests}
+        data-scope={q.scope}
+        aria-multiselectable="true"
+        aria-label="Assets"
+        aria-activedescendant={
+          active === undefined ? undefined : "cell-" + active
+        }
+        tabIndex={0}
+        style={
+          strip && total ? { flex: "none", height: p.strip + 32 } : undefined
+        }
+        onScroll={(e) => {
+          const n = strip
+            ? e.currentTarget.scrollLeft
+            : e.currentTarget.scrollTop;
+          if (
+            flow.scale !== 1 ||
+            Math.abs(n - scroll) > Math.min(130, flow.step * 0.52) ||
+            !n ||
+            n + flow.viewport >= flow.track - 1
+          )
+            scrollTo(n);
+          if (context) menu(undefined);
+        }}
+        onWheel={(e) => {
+          if (strip && Math.abs(e.deltaY) > Math.abs(e.deltaX))
+            e.currentTarget.scrollLeft += e.deltaY;
+        }}
+        onPointerDown={start}
+        onPointerMove={move}
+        onPointerUp={end}
+        onPointerCancel={end}
+        onClickCapture={(e) => {
+          if (cancelClick.current) {
+            cancelClick.current = false;
+            e.stopPropagation();
+          }
+        }}
+        onClick={(e) => {
+          if (!(e.target as HTMLElement).closest("button,.list-head"))
+            picks.clear();
+        }}
+        onContextMenu={(e) => popup(e)}
+      >
+        {pages.pinned !== undefined && liveTotal > pages.pinned && (
+          <button className="new-items" onClick={() => setPosition(0)}>
+            ↑ Show {count(liveTotal - pages.pinned)} new
+          </button>
+        )}
+        {error ? (
+          <div className="empty" role="alert">
+            {error}
+            <button onClick={() => reload((n) => n + 1)}>Retry</button>
+          </div>
+        ) : !ready ? (
+          <div className="empty">Loading assets…</div>
+        ) : !total ? (
+          <div className="empty">
+            {filtered ? (
+              <>
+                <SearchX />
+                <h2>No matching assets</h2>
+                <p>Try a different search or file format.</p>
+              </>
+            ) : (
+              <>
+                <Images />
+                <h2>
+                  {q.scope === "all"
+                    ? "Your library is empty"
+                    : "No assets here yet"}
+                </h2>
+                <p>
+                  {q.scope === "all"
+                    ? "Drop files or folders here to make local copies."
+                    : "Choose another section to keep browsing."}
+                </p>
+                {q.scope === "all" && (
+                  <button className="import" onClick={onImport}>
+                    Choose files or folders
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="surface" style={{ minWidth: tableWidth }}>
+            {list && <ListHead prefs={p} change={change} />}
             <div
-              key={row}
-              className="asset-row"
-              style={{
-                transform:
-                  "translateY(" + Math.round(row * height + offset) + "px)",
-                gridTemplateColumns: "repeat(" + columns + ",minmax(0,1fr))",
-              }}
+              className="canvas"
+              style={
+                strip
+                  ? { width: flow.track, height: p.strip }
+                  : { height: flow.track }
+              }
             >
-              {Array.from({ length: columns }, (_, column) => {
-                const index = row * columns + column;
-                if (ready && index >= total) return null;
-                const item = itemAt(index);
+              {headers.map((g) => (
+                <button
+                  key={g.label}
+                  className="group-head"
+                  aria-expanded={!g.closed}
+                  style={
+                    strip
+                      ? {
+                          left: flow.at(g.top) + offset,
+                          width: 110,
+                          height: p.strip,
+                        }
+                      : { top: flow.at(g.top) + offset }
+                  }
+                  onClick={() => {
+                    const next = new Set(closed);
+                    if (g.closed) next.delete(g.label);
+                    else next.add(g.label);
+                    collapse(next);
+                  }}
+                >
+                  {g.closed ? <ChevronRight /> : <ChevronDown />}
+                  {groupName(g.label, q.group)}
+                  <span>{count(g.end - g.start)}</span>
+                </button>
+              ))}
+              {cells.map((c) => {
+                const i = c.index,
+                  item = pages.item(i);
                 return (
-                  <div key={index} id={"cell-" + index}>
+                  <div
+                    key={i}
+                    id={"cell-" + i}
+                    className="asset-row"
+                    style={{
+                      top: c.top + (strip ? 0 : offset),
+                      left: c.left + (strip ? offset : 0),
+                      height: c.h,
+                      width: list ? "100%" : c.w,
+                    }}
+                  >
                     {item ? (
                       <Tile
+                        index={i}
                         item={item}
-                        selected={chosen.has(item.id)}
-                        index={index}
+                        selected={includes(pick.spans, i)}
                         cache={cache}
                         choose={choose}
-                        edge={
-                          item.preview && item.preview < 0
-                            ? height <= 192
-                              ? 128
-                              : height <= 320
-                                ? 256
-                                : 512
-                            : height <= 268
-                              ? 160
-                              : 320
-                        }
-                        priority={
-                          row * height + offset + height > top &&
-                          row * height + offset < top + view
-                            ? 2
-                            : 1
-                        }
+                        favorite={favorite}
+                        open={open}
+                        edge={edgeFor(item)}
+                        priority={visible(c) ? 2 : 1}
+                        p={tilePrefs}
                       />
                     ) : (
-                      <div className="photo">
-                        <span className="skeleton" />
-                      </div>
+                      <span className="skeleton" />
                     )}
                   </div>
                 );
               })}
             </div>
-          ))}
-        </div>
+          </div>
+        )}
+      </div>
+      <div className="marquee" ref={marquee} />
+      {context && (
+        <Context
+          prefs={p}
+          change={change}
+          target={context}
+          count={pick.count}
+          close={() => {
+            menu(undefined);
+            ref.current?.focus({ preventScroll: true });
+          }}
+          act={command}
+          importSource={directImport}
+        />
       )}
     </div>
   );
+}
+function groupName(label: string, group: string) {
+  if (group === "bytes") return label.slice(2);
+  if ((group === "added" || group === "modified") && /^\d{4}-\d\d$/.test(label))
+    return new Date(label + "-01T00:00Z").toLocaleDateString("en-US", {
+      timeZone: "UTC",
+      month: "long",
+      year: "numeric",
+    });
+  return label;
 }

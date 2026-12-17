@@ -9,6 +9,9 @@ export class Lru<K, V> {
     private cost: (v: V) => number = () => 1,
     private release?: (v: V) => void,
   ) {}
+  peek(key: K) {
+    return this.values.get(key);
+  }
   get(key: K) {
     const value = this.values.get(key);
     if (value !== undefined) {
@@ -45,6 +48,12 @@ export class Pages {
   cache = new Lru<number, Page>(12);
   private fresh = new WeakSet<Page>();
   pinned?: number;
+  revision = 0;
+  total = 0;
+  groups: [string, number][] = [];
+  requests = 0;
+  item = (index: number) =>
+    this.cache.peek(Math.floor(index / PAGE))?.items[index % PAGE];
   invalidate() {
     this.pinned = undefined;
     this.fresh = new WeakSet<Page>();
@@ -57,6 +66,7 @@ export class Pages {
     const cached = this.cache.get(index);
     if (cached && this.fresh.has(cached)) return cached;
     const generation = this.fresh;
+    this.requests++;
     const request = ++serial;
     const result = await invoke<Page>("page", {
       session: this.session,
@@ -67,6 +77,9 @@ export class Pages {
       limit: PAGE,
     });
     if (request === serial && generation === this.fresh) {
+      this.revision = result.revision;
+      this.total = result.total;
+      if (!index) this.groups = result.groups ?? [];
       this.cache.set(index, result);
       generation.add(result);
     }
@@ -78,7 +91,10 @@ export class Pages {
 class CachedImage {
   readonly url: string;
   private leases = 1;
-  constructor(readonly blob: Blob) {
+  constructor(
+    readonly blob: Blob,
+    readonly edge: number,
+  ) {
     this.url = URL.createObjectURL(blob);
   }
   acquire() {
@@ -100,6 +116,9 @@ export class Thumbs {
   private cache: Lru<string, CachedImage>;
   private queue = new Map<string, Task>();
   private active = new Set<string>();
+  hits = 0;
+  requests = 0;
+  private scheduled = false;
   private closed = false;
   private listeners = new Set<() => void>();
   constructor(
@@ -110,7 +129,7 @@ export class Thumbs {
   ) {
     this.cache = new Lru(
       memory * 1048576,
-      (item) => Math.max(item.blob.size, 65536),
+      (item) => Math.max(item.blob.size, item.edge > 512 ? 3 * 1048576 : 65536),
       (item) => item.release(),
     );
   }
@@ -129,6 +148,10 @@ export class Thumbs {
     this.cache.clear();
     this.queue.clear();
   }
+  promote(key: number, edge: number, priority: number) {
+    const entry = this.queue.get(key + ":" + edge);
+    if (entry) entry.priority = Math.max(entry.priority, priority);
+  }
   load(
     key: number,
     edge: number,
@@ -138,6 +161,7 @@ export class Thumbs {
     const id = key + ":" + edge;
     const hit = this.cache.get(id);
     if (hit) {
+      this.hits++;
       cb(hit);
       return;
     }
@@ -152,7 +176,13 @@ export class Thumbs {
     }
     task.priority = Math.max(priority, task.priority);
     task.listeners.add(cb);
-    queueMicrotask(() => this.pump());
+    if (!this.scheduled) {
+      this.scheduled = true;
+      queueMicrotask(() => {
+        this.scheduled = false;
+        this.pump();
+      });
+    }
     return () => {
       task.listeners.delete(cb);
       if (!task.listeners.size && !this.active.has(id)) {
@@ -181,17 +211,19 @@ export class Thumbs {
   private async run(id: string, task: Task) {
     let data: CachedImage | null = null;
     try {
+      this.requests++;
       const bytes = await invoke<ArrayBuffer>("thumbnail", {
         session: this.session,
         key: task.key,
         edge: task.edge,
         limit: this.disk,
       });
-      if (!this.closed) {
+      if (!this.closed && task.listeners.size) {
         data = new CachedImage(
           new Blob([bytes], {
             type: new Uint8Array(bytes)[0] === 137 ? "image/png" : "image/jpeg",
           }),
+          task.edge,
         );
         this.cache.set(id, data);
       }

@@ -32,10 +32,11 @@ import {
   sections,
   type Library,
   type Query,
-  type Selection,
   type Update,
 } from "./library/types";
-import { usePreferences } from "./library/preferences";
+import { Picks, usePick } from "./library/selection";
+import { modes, type Asset } from "./library/types";
+import { sizing, usePreferences, type Change } from "./library/preferences";
 import { Pages, Thumbs } from "./library/resources";
 import { Button } from "@/components/ui/button";
 
@@ -58,8 +59,37 @@ function Activity({ cache }: { cache: Thumbs }) {
   );
 }
 
+function Count({ picks }: { picks: Picks }) {
+  const { count: n } = usePick(picks);
+  return <span>{count(n)} selected</span>;
+}
+function Actions({
+  picks,
+  ...props
+}: { picks: Picks } & Omit<
+  React.ComponentProps<typeof SelectionBar>,
+  "selected" | "clear"
+>) {
+  const { focus, count, spans } = usePick(picks);
+  return (
+    <SelectionBar
+      key={focus?.asset.id + ":" + count + ":" + spans[0]?.[0]}
+      selected={focus ? new Map([[focus.asset.id, focus]]) : new Map()}
+      amount={count}
+      clear={picks.clear}
+      {...props}
+    />
+  );
+}
+function Details({
+  picks,
+  ...props
+}: { picks: Picks } & React.ComponentProps<typeof Inspector>) {
+  const { focus } = usePick(picks);
+  return <Inspector key={focus?.asset.id} asset={focus?.asset} {...props} />;
+}
 export function App() {
-  const { prefs, change } = usePreferences();
+  const { prefs, change: save } = usePreferences();
   const [lib, setLib] = useState<Library | null>(null);
   const [busy, setBusy] = useState(prefs.reopen && isTauri());
   const switching = useRef(false);
@@ -71,32 +101,45 @@ export function App() {
   const [text, type] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const [total, setTotal] = useState(0);
-  const [chosen, setChosen] = useState(new Map<number, Selection>());
-  const selection = [...chosen.values()].at(-1) ?? null;
-  const choose = useCallback((next: Selection | null, extend = false) => {
-    setChosen((old) => {
-      const items = extend ? new Map(old) : new Map<number, Selection>();
-      if (next) {
-        if (items.has(next.asset.id)) items.delete(next.asset.id);
-        else if (items.size < 1000) items.set(next.asset.id, next);
-      }
-      return items;
-    });
-  }, []);
+  const picks = useMemo(() => new Picks(), [lib?.session]);
+  const change: Change = useCallback(
+    (patch) => {
+      if (
+        (patch.order && patch.order !== prefs.order) ||
+        (patch.direction && patch.direction !== prefs.direction) ||
+        (patch.group !== undefined && patch.group !== prefs.group)
+      )
+        picks.clear();
+      save(patch);
+    },
+    [picks, prefs.order, prefs.direction, prefs.group, save],
+  );
   const [revision, refresh] = useState(0);
   const [epoch, reset] = useState(0);
   const session = lib?.session || 0;
-  const query = useMemo(() => ({ ...options, scope }), [options, scope]);
+  const query = useMemo(
+    () => ({
+      ...options,
+      scope,
+      order: prefs.order,
+      direction: prefs.direction,
+      group: prefs.group,
+    }),
+    [options, scope, prefs.order, prefs.direction, prefs.group],
+  );
   const pages = useMemo(() => new Pages(session, query), [session, query]);
   const cache = useMemo(
     () => new Thumbs(session, prefs.workers, prefs.disk, prefs.memory),
     [session, prefs.workers, prefs.disk, prefs.memory, epoch],
   );
   useEffect(() => () => cache.dispose(), [cache]);
-  const filter = useCallback((patch: Partial<Query>) => {
-    choose(null);
-    setOptions((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const filter = useCallback(
+    (patch: Partial<Query>) => {
+      picks.clear();
+      setOptions((prev) => ({ ...prev, ...patch }));
+    },
+    [picks],
+  );
   useEffect(() => {
     if (options.text === text.trim()) return;
     const delay = setTimeout(() => filter({ text: text.trim() }), 60);
@@ -129,7 +172,7 @@ export function App() {
       if (result || a === "close") {
         setLib(result);
         setTotal(result?.counts.all || 0);
-        choose(null);
+        picks.clear();
         move({ list: ["all"], index: 0 });
         type("");
         setOptions(defaultQuery);
@@ -150,19 +193,33 @@ export function App() {
     refresh((n) => n + 1);
   }
   async function manage(action: string, confirm = false) {
+    const { focus, spans, count, revision } = picks.read();
+    const single = count === 1 && focus;
     try {
       const result = await invoke<Library>("manage_assets", {
         session,
         action,
-        ids: [...chosen.keys()],
         confirm,
+        ids: single ? [single.asset.id] : [],
+        selection:
+          !single && count && action !== "empty"
+            ? { ranges: spans, query, revision, total: pages.total }
+            : undefined,
       });
-      if (!["name", "path", "open", "reveal"].includes(action)) {
+      if (!["name", "path", "paths", "open", "reveal"].includes(action)) {
         apply(result);
-        choose(null);
+        picks.clear();
       }
     } catch (e) {
       fail(String(e));
+      if (action === "delete" || action === "empty" || count > 1000) {
+        picks.clear();
+        try {
+          apply(await invoke<Library>("storage_info", { session }));
+        } catch {
+          /* closed */
+        }
+      }
     }
   }
   const update: Update = async (id, changes) => {
@@ -174,15 +231,19 @@ export function App() {
       });
       setLib((prev) => (prev?.session === session ? result : prev));
       if (changes.favorite !== undefined) pages.invalidate();
-      setChosen((prev) => {
-        const old = prev.get(id);
-        if (!old) return prev;
-        const next = new Map(prev);
-        if (scope === "favorites" && changes.favorite === false)
-          next.delete(id);
-        else next.set(id, { ...old, asset: { ...old.asset, ...changes } });
-        return next;
-      });
+      const old = picks.read();
+      if (
+        changes.favorite !== undefined &&
+        (scope === "favorites" || query.order === "favorite" || old.count > 1)
+      )
+        picks.clear();
+      else if (old.focus?.asset.id === id)
+        picks.set(
+          old.spans,
+          old.revision,
+          { ...old.focus, asset: { ...old.focus.asset, ...changes } },
+          old.anchor,
+        );
       refresh((n) => n + 1);
     } catch (err) {
       fail(String(err));
@@ -191,6 +252,33 @@ export function App() {
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (dialog || document.querySelector('[role="dialog"]')) return;
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        document.querySelector(".popup,.context")
+      )
+        return;
+      const { key, min, max } = sizing(prefs);
+      if (
+        !(e.target as HTMLElement)?.closest?.(
+          "input,textarea,select,[contenteditable=true]",
+        )
+      ) {
+        if ((e.metaKey || e.ctrlKey) && /^[1-4]$/.test(e.key)) {
+          e.preventDefault();
+          change({ mode: modes[+e.key - 1] });
+          return;
+        }
+        if (
+          (e.key === "Delete" || (e.metaKey && e.key === "Backspace")) &&
+          picks.read().count
+        ) {
+          e.preventDefault();
+          if (scope !== "trash" && !picks.read().focus?.asset.trashed)
+            void manage("trash");
+          return;
+        }
+      }
       switch (shortcut(e)) {
         case "search":
           search.current?.focus();
@@ -206,16 +294,16 @@ export function App() {
           change({ inspector: !prefs.inspector });
           break;
         case "larger":
-          change({ zoom: Math.min(320, prefs.zoom + 12) });
+          change({ [key]: Math.min(max, prefs[key] + 12) });
           break;
         case "smaller":
-          change({ zoom: Math.max(112, prefs.zoom - 12) });
+          change({ [key]: Math.max(min, prefs[key] - 12) });
           break;
         case "escape":
           if (document.activeElement === search.current) {
             type("");
             search.current?.blur();
-          } else choose(null);
+          } else picks.clear();
           break;
         default:
           return;
@@ -224,7 +312,7 @@ export function App() {
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [prefs, dialog]);
+  }, [prefs, dialog, pages]);
   const group = scope.startsWith("tag:") ? lib?.tags : lib?.folders;
   const title =
     (scope.startsWith("asset:") ? "Existing asset" : sections[scope]) ||
@@ -290,14 +378,16 @@ export function App() {
             ) : lib ? (
               <Grid
                 liveTotal={lib.counts.all}
-                chosen={chosen}
+                picks={picks}
+                prefs={prefs}
+                change={change}
+                act={manage}
+                update={update}
+                directImport={setDialog}
                 onImport={() => setDialog("import")}
                 key={JSON.stringify([session, query])}
                 pages={pages}
                 cache={cache}
-                zoom={prefs.zoom}
-                selection={selection}
-                choose={choose}
                 total={total}
                 setTotal={setTotal}
                 revision={revision}
@@ -335,9 +425,9 @@ export function App() {
             {lib && prefs.inspector && (
               <aside className="inspector">
                 <Handle side="right" prefs={prefs} change={change} />
-                <Inspector
-                  key={session + ":" + selection?.asset.id}
-                  asset={selection?.asset}
+                <Details
+                  picks={picks}
+                  key={session}
                   session={session}
                   cache={cache}
                   close={() => change({ inspector: false })}
@@ -351,10 +441,9 @@ export function App() {
       </div>
       {lib && (
         <>
-          <SelectionBar
-            key={session + ":" + scope + ":" + [...chosen.keys()].join(",")}
-            selected={chosen}
-            clear={() => choose(null)}
+          <Actions
+            key={session + ":" + scope}
+            picks={picks}
             trash={scope === "trash"}
             trashCount={lib.counts.trash}
             act={manage}
@@ -364,13 +453,17 @@ export function App() {
             session={session}
             workers={prefs.workers}
             open={dialog === "import"}
+            direct={["files", "folders"].includes(dialog) ? dialog : undefined}
             close={() => setDialog("")}
             update={(result) => {
               if (pages.pinned !== undefined)
                 setLib((old) =>
                   old?.session === result.session ? result : old,
                 );
-              else apply(result);
+              else {
+                picks.clear();
+                apply(result);
+              }
             }}
             locate={(id) => go("asset:" + id)}
             fail={fail}
@@ -382,13 +475,13 @@ export function App() {
           <Database />
           {count(lib?.counts.all)} assets
         </span>
-        <span>{chosen.size} selected</span>
+        <Count picks={picks} />
         <span className="path" title={lib?.path}>
           {lib?.path || "No library open"}
         </span>
         <div className="spacer" />
         <Activity cache={cache} />
-        <span>{prefs.zoom} px</span>
+        <span>{prefs[sizing(prefs).key]} px</span>
       </footer>
       {dialog === "create" ? (
         <Create
@@ -397,7 +490,7 @@ export function App() {
         />
       ) : (
         dialog &&
-        dialog !== "import" && (
+        !["import", "files", "folders"].includes(dialog) && (
           <Settings
             tab={dialog}
             setTab={setDialog}

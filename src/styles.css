@@ -426,7 +426,7 @@ button[data-slot="button"]:hover:not(:disabled) {
   color: var(--muted);
   border-radius: 5px;
 }
-.modes [aria-pressed] {
+.modes [aria-pressed="true"] {
   background: var(--bg);
   box-shadow: 0 1px 4px #0002;
   color: var(--accent);
@@ -491,20 +491,6 @@ button[data-slot="button"]:hover:not(:disabled) {
   overflow: auto;
   overflow-anchor: none;
   outline-offset: -3px !important;
-}
-.canvas {
-  position: relative;
-  margin: 19px 20px 4px;
-}
-.asset-row {
-  display: grid;
-  position: absolute;
-  top: 0;
-  width: 100%;
-  gap: 16px;
-}
-.asset-row > div {
-  min-width: 0;
 }
 .tile {
   width: 100%;

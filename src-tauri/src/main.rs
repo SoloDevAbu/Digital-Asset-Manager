@@ -174,8 +174,15 @@ async fn page(
             ensure!(latest.load(SeqCst) == request, "Cancelled");
             lib.db
                 .progress_handler(1000, Some(move || latest.load(SeqCst) != request));
-            let result = lib.page_at(query, start, limit, snapshot);
+            // Counts, positions and metadata must share one WAL snapshot.
+            let result = (|| {
+                lib.db.execute_batch("BEGIN DEFERRED")?;
+                lib.page_at(query, start, limit, snapshot)
+            })();
             lib.db.progress_handler(0, None::<fn() -> bool>);
+            if !lib.db.is_autocommit() {
+                lib.db.execute_batch("ROLLBACK")?;
+            }
             result
         })
     })
@@ -293,6 +300,14 @@ fn main() {
             #[cfg(feature = "bench-ui")]
             if std::env::var_os("DAM_TEST_SOURCE").is_some() {
                 window.eval("window.__importBench=true").unwrap();
+            }
+            #[cfg(feature = "bench-ui")]
+            if std::env::var_os("DAM_BROWSE_BENCH").is_some() {
+                window.eval("window.__browseBench=true").unwrap();
+            }
+            #[cfg(feature = "bench-ui")]
+            if std::env::var_os("DAM_CAPTURE").is_some() {
+                window.eval("window.__capture=true").unwrap();
             }
             window
                 .eval(include_str!("../../scripts/webview.js"))

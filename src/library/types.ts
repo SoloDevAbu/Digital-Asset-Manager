@@ -17,6 +17,8 @@ export interface Asset {
   width: number;
   height: number;
   bytes: number;
+  added: number;
+  modified: number;
   preview: number | null;
   favorite: boolean;
   trashed?: boolean;
@@ -38,10 +40,14 @@ export interface Detail {
 export interface Page {
   total: number;
   items: Asset[];
+  revision: number;
+  groups?: [string, number][];
 }
 export interface Query {
   scope: string;
-  order: "added" | "name";
+  order: Order;
+  direction: "asc" | "desc";
+  group: Group;
   text: string;
   format: string;
 }
@@ -54,12 +60,12 @@ export type Update = (
   changes: { favorite?: boolean; stars?: number },
 ) => void;
 export const count = (n = 0) => n.toLocaleString("en-US");
-export const date = (n: number) =>
-  new Date(n * 1000).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+const shortDate = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+export const date = (n: number) => shortDate.format(n * 1000);
 export const size = (n: number) =>
   n >= 1048576
     ? (n / 1048576).toFixed(1) + " MB"
@@ -74,6 +80,41 @@ export const sections: Record<string, string> = {
 export const defaultQuery: Query = {
   scope: "all",
   order: "added",
+  direction: "desc",
+  group: "",
   text: "",
   format: "",
 };
+
+export const sorts = {
+  added: "Date added",
+  name: "Name",
+  modified: "Date modified",
+  bytes: "File size",
+  format: "File type",
+  width: "Width",
+  height: "Height",
+  ratio: "Aspect ratio",
+  favorite: "Favorite",
+};
+export const groups = {
+  "": "None",
+  format: "File type",
+  added: "Date added",
+  modified: "Date modified",
+  bytes: "File size",
+};
+export type Order = keyof typeof sorts;
+export type Group = keyof typeof groups;
+export const modes = ["Grid", "Masonry", "List", "Gallery"] as const;
+export type Mode = (typeof modes)[number];
+export const columns = {
+  name: "Name",
+  format: "File type",
+  width: "Dimensions",
+  bytes: "File size",
+  added: "Date added",
+  modified: "Date modified",
+  favorite: "Favorite",
+};
+export type Column = keyof typeof columns;

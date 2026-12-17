@@ -20,6 +20,184 @@
     (await wait(".import-options button")).click();
     await wait(".transfer");
   }
+  const view = async (name) => {
+    find('[aria-label="' + name + ' view"]').click();
+    await wait(".mode-" + name + " .tile");
+  };
+  const key = (key, extra = {}) =>
+    find(".grid-scroll").dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...extra,
+      }),
+    );
+  const ready = async () => {
+    await frame();
+    await wait("footer .ready");
+    await Promise.all(
+      [...document.images].map((i) => i.decode().catch(() => {})),
+    );
+  };
+  const modes = ["Grid", "Masonry", "List", "Gallery"];
+  async function capture() {
+    await importFiles();
+    await wait('[data-stage="Complete"]');
+    find('[aria-label="Dismiss import"]').click();
+    await wait('.tile[data-managed="true"]');
+    const first = find('.tile[data-managed="true"]');
+    first.click();
+    await wait(".identity code");
+    for (const theme of ["Light", "Dark"]) {
+      find('[aria-label="Settings"]').click();
+      (await wait('[aria-label="Appearance"]')).click();
+      const select = await wait(".settings select");
+      select.value = theme;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      (await wait('[aria-label="Dismiss"]')).click();
+      for (const mode of modes) {
+        await view(mode);
+        key("Home");
+        await wait('.tile[data-index="0"]');
+        await sleep(250);
+        await ready();
+        await mark(theme + "-" + mode);
+        await sleep(1400);
+      }
+    }
+    await view("Grid");
+    await send("capture");
+  }
+  async function profile() {
+    const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const metrics = {};
+    const counters = () => [
+      +find(".grid-scroll").dataset.requests,
+      +find(".grid-scroll").dataset.thumbnails,
+      +find(".grid-scroll").dataset.hits,
+    ];
+    const switches = [];
+    for (const mode of modes) {
+      await view(mode);
+      await mark("scroll-" + mode);
+      const before = counters();
+      const el = find(".grid-scroll");
+      const axis = mode === "Gallery" ? "scrollLeft" : "scrollTop";
+      el[axis] = 0;
+      const times = [];
+      let peak = 0,
+        dom = 0,
+        then = await frame();
+      for (let i = 0; i < 320; i++) {
+        el[axis] += mode === "Gallery" ? 24 : 45;
+        const n = await frame();
+        times.push(n - then);
+        then = n;
+        if (i % 12 === 0) {
+          peak = Math.max(peak, document.querySelectorAll(".tile").length);
+          dom = Math.max(dom, document.getElementsByTagName("*").length);
+        }
+      }
+      times.sort((a, b) => a - b);
+      const after = counters();
+      const jumps = [];
+      for (const fraction of [0.74, 0.12, 0.48, 0.95, 0.39, 0.2, 0]) {
+        const t = performance.now();
+        el[axis] =
+          (mode === "Gallery"
+            ? el.scrollWidth - el.clientWidth
+            : el.scrollHeight - el.clientHeight) * fraction;
+        await frame();
+        await frame();
+        await wait(".tile");
+        jumps.push(performance.now() - t);
+      }
+      metrics[mode] = {
+        fps: 1000 / avg(times),
+        p95: times[304],
+        slow: times.filter((t) => t > 25).length,
+        peak,
+        dom,
+        pages: after[0] - before[0],
+        requests: after[1] - before[1],
+        hits: after[2] - before[2],
+        jump: avg(jumps),
+      };
+      if (peak > 200) throw new Error("Too many tiles");
+    }
+    await mark("switching");
+    const moves = [];
+    for (let i = 0; i < 24; i++) {
+      const t = performance.now();
+      key("ArrowRight");
+      await frame();
+      await frame();
+      await wait(".stage img");
+      moves.push(performance.now() - t);
+    }
+    metrics.galleryAdvance = avg(moves);
+    for (let cycle = 0; cycle < 6; cycle++) {
+      for (const mode of modes) {
+        const t = performance.now();
+        await view(mode);
+        await frame();
+        switches.push(performance.now() - t);
+      }
+    }
+    metrics.switchMean = avg(switches);
+    metrics.switchMax = Math.max(...switches);
+    await view("Grid");
+    const sizes = [];
+    for (let i = 0; i < 24; i++) {
+      const t = performance.now();
+      key(i < 12 ? "=" : "-", { ctrlKey: true, metaKey: true });
+      await frame();
+      await frame();
+      sizes.push(performance.now() - t);
+    }
+    metrics.sizeMean = avg(sizes);
+    const handle = find('[aria-label="Sidebar width"]');
+    const panels = [];
+    for (let i = 0; i < 20; i++) {
+      const t = performance.now();
+      handle.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: i < 10 ? "ArrowRight" : "ArrowLeft",
+          bubbles: true,
+        }),
+      );
+      await frame();
+      await frame();
+      panels.push(performance.now() - t);
+    }
+    metrics.panelMean = avg(panels);
+    const t = performance.now();
+    key("a", { ctrlKey: true, metaKey: true });
+    await frame();
+    await frame();
+    metrics.selectAll = performance.now() - t;
+    metrics.selected = find("footer span:nth-child(2)").textContent;
+    key("Escape");
+    await view("Grid");
+    await mark("recovery");
+    await sleep(7000);
+    for (let pass = 1; pass <= 4; pass++) {
+      await mark("soak-" + pass);
+      for (const mode of modes) {
+        await view(mode);
+        const node = find(".grid-scroll");
+        const axis = mode === "Gallery" ? "scrollLeft" : "scrollTop";
+        for (let f = 0; f < 120; f++) {
+          node[axis] += (f < 60 ? 1 : -1) * 42;
+          await frame();
+        }
+      }
+    }
+    await mark("settled");
+    await sleep(10000);
+    await send(JSON.stringify(metrics));
+  }
   try {
     await wait(".tile");
     await mark("grid");
@@ -34,6 +212,10 @@
     while (!find(".tile[aria-selected=true]")) await frame();
     const selection = performance.now() - start;
     await wait(".details dl");
+    if (window.__capture) {
+      await capture();
+      return;
+    }
     if (!window.__benchmark) {
       await wait(".details img");
       await find(".details img").decode();
@@ -58,6 +240,11 @@
       await wait(".identity code");
       await (await wait(".details img")).decode();
       const digest = find(".identity code").textContent;
+      for (const mode of ["Masonry", "List", "Gallery", "Grid"]) {
+        await view(mode);
+        await wait(".tile[data-managed=true][aria-selected=true]");
+        if (mode === "Gallery") await wait(".stage img");
+      }
       find('[aria-label="Move to Trash"]').click();
       while (find(".selection-bar")) await frame();
       const nav = (name) =>
@@ -81,13 +268,17 @@
       await wait("footer .ready");
       await Promise.all([...document.images].map((img) => img.decode()));
       await send(
-        "webview, library, preview, favorite, import, duplicate, trash, restore, settings",
+        "webview, library, preview, favorite, import, duplicate, trash, restore, settings, four views",
       );
       return;
     }
     await sleep(5000);
     await mark("idle");
     await sleep(10000);
+    if (window.__browseBench) {
+      await profile();
+      return;
+    }
     if (window.__importBench) {
       await mark("import");
       const t = performance.now();

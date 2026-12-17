@@ -28,7 +28,10 @@ pub fn load_file(
     previous: Option<String>,
     src: &Path,
 ) -> Result<(Vec<u8>, String, bool)> {
-    ensure!(matches!(edge, 128 | 160 | 256 | 320 | 512), "Unknown tier");
+    ensure!(
+        matches!(edge, 128 | 160 | 256 | 320 | 512 | 1440),
+        "Unknown tier"
+    );
     let dest = cache_file(root, key, edge);
     for p in [
         src,
@@ -50,7 +53,7 @@ pub fn load_file(
     );
     if previous.as_ref() == Some(&version)
         && dest.is_file()
-        && dest.metadata()?.len() <= 2 * 1024 * 1024
+        && dest.metadata()?.len() <= if edge > 512 { 10 << 20 } else { 2 << 20 }
     {
         let data = fs::read(dest)?;
         if (data.starts_with(&[255, 216]) && data.ends_with(&[255, 217]))
@@ -149,7 +152,7 @@ impl Library {
 
 pub fn forget(root: &Path, db: &Connection, id: i64) -> Result<()> {
     crate::storage::folder(&root.join("thumbnails"))?;
-    for edge in [128, 256, 512] {
+    for edge in [128, 256, 512, 1440] {
         if previous(db, -id, edge)?.is_some() {
             let p = cache_file(root, -id, edge);
             if !crate::storage::linked(&p) && p.is_file() {

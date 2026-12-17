@@ -38,6 +38,9 @@ export const Preview = memo(function Preview({
       release?.();
     };
   }, [source, cache, edge]);
+  useEffect(() => {
+    if (source !== null) cache.promote(source, edge, priority);
+  }, [source, cache, edge, priority]);
   if (source === null) {
     const F = /^(MP4|MOV|MKV|WEBM|AVI)$/.test(format || "")
       ? Film

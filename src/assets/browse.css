@@ -1,0 +1,445 @@
+.browser {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.browser .grid-scroll {
+  min-height: 0;
+  scrollbar-gutter: stable;
+  outline-offset: -2px !important;
+}
+.browser .grid-scroll:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--accent) 52%, transparent);
+}
+.canvas {
+  position: relative;
+  overflow: clip;
+}
+.asset-row {
+  position: absolute;
+  min-width: 0;
+}
+.asset-row .tile {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  align-items: stretch;
+  justify-content: start;
+}
+.asset-row .photo {
+  flex: 1;
+  aspect-ratio: auto;
+  min-height: 0;
+}
+.asset-row .skeleton {
+  border-radius: 9px;
+}
+.asset-row strong,
+.asset-row small {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.asset-row .tile[aria-selected="true"] .photo {
+  box-shadow:
+    0 0 0 1px var(--bg),
+    0 0 0 3px var(--accent);
+}
+.asset-row .heart {
+  opacity: 0;
+  transition: opacity 0.12s;
+  background: #16162299;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.asset-row .heart.active,
+.asset-row .tile:hover .heart {
+  opacity: 1;
+}
+.asset-row .heart:hover {
+  background: var(--violet);
+}
+.asset-row .badge {
+  position: absolute;
+  bottom: 9px;
+  left: 9px;
+  border-radius: 5px;
+  color: white;
+  background: #111421a6;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  line-height: 1.5;
+}
+.mode-Grid.fit-Original .photo img {
+  object-fit: scale-down;
+}
+.fit-Fit .photo img,
+.mode-Masonry .photo img {
+  object-fit: contain;
+}
+.asset-row .photo img {
+  pointer-events: none;
+}
+.asset-row .tile small {
+  margin-left: 2px;
+}
+.browser.compact .photo {
+  border-radius: 6px;
+}
+.group-head {
+  position: absolute;
+  left: 0;
+  justify-content: start;
+  gap: 8px;
+  color: var(--ink);
+  width: 100%;
+  height: 36px;
+  border-radius: 0;
+  font-weight: 600;
+  padding: 0 20px;
+}
+.group-head span,
+.stage-title span {
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.group-head svg {
+  width: 14px;
+}
+.group-head:hover {
+  background: var(--soft);
+}
+.marquee {
+  position: fixed;
+  z-index: 6;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  display: none;
+}
+.mode-List .list-head,
+.mode-List .tile {
+  display: grid;
+  align-items: center;
+  gap: 0;
+  width: 100%;
+  border-radius: 0;
+  font-size: 12px;
+}
+.list-head {
+  position: sticky;
+  top: 0;
+  background: var(--rail);
+  border-bottom: 1px solid var(--line);
+  height: 36px;
+  z-index: 3;
+  color: var(--muted);
+}
+.list-head > div {
+  position: relative;
+  height: 32px;
+  display: flex;
+  align-items: center;
+}
+.list-head button {
+  font-size: 11.5px;
+  font-weight: 550;
+  gap: 4px;
+  min-width: 0;
+  flex-shrink: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  padding: 0 4px 0 10px;
+}
+.list-head button svg {
+  width: 12px;
+  color: var(--accent);
+}
+.list-head .reorder {
+  position: absolute;
+  right: 5px;
+  background: var(--rail);
+  cursor: grab;
+  padding: 2px;
+  opacity: 0;
+}
+.list-head > div:hover .reorder,
+.list-head .reorder:focus-visible {
+  opacity: 1;
+}
+.resize {
+  position: absolute;
+  right: 0;
+  top: 6px;
+  height: 20px;
+  width: 6px;
+  border-right: 1px solid var(--border);
+  cursor: col-resize;
+  touch-action: none;
+}
+.resize:hover {
+  border-color: var(--accent);
+}
+.mode-List .asset-row:nth-child(even) .tile {
+  background: color-mix(in srgb, var(--rail) 70%, transparent);
+}
+.mode-List .asset-row .tile:hover {
+  background: var(--soft);
+}
+.mode-List .asset-row .tile[aria-selected="true"] {
+  background: var(--highlight);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.mode-List .tile .photo {
+  height: 100%;
+  flex: none;
+  width: auto;
+  aspect-ratio: 1;
+  border-radius: 5px;
+  box-shadow: none !important;
+}
+.field {
+  padding: 0 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.field.name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding-block: 6px;
+}
+.field.name strong {
+  min-width: 0;
+  margin: 0;
+  flex: 1;
+}
+.field .heart {
+  position: static;
+  display: inline-grid;
+  opacity: 1;
+  background: none;
+  color: var(--muted);
+}
+.field .heart.active {
+  color: var(--accent);
+}
+.field .heart:hover {
+  color: white;
+}
+.field .type-card {
+  font-size: 0;
+  gap: 0;
+}
+.field .type-card svg {
+  width: 16px;
+  height: 16px;
+}
+.stage-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  background: var(--rail);
+}
+.stage-picture {
+  position: absolute;
+  inset: 18px 40px 44px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.stage-picture img {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  object-fit: contain;
+}
+.stage-picture .type-card {
+  gap: 15px;
+}
+.stage-picture svg {
+  width: 66px;
+  height: 66px;
+}
+.stage button {
+  position: relative;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+.stage-title {
+  position: absolute;
+  inset: auto 16px 12px;
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  justify-content: center;
+}
+.stage-title strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 70%;
+  color: var(--ink);
+}
+.mode-Gallery .grid-scroll {
+  overflow-y: hidden;
+  border-top: 1px solid var(--line);
+  scrollbar-gutter: auto;
+}
+.mode-Gallery .canvas {
+  overflow: visible;
+  margin-top: 12px;
+}
+.mode-Gallery .asset-row .photo {
+  border-radius: 6px;
+}
+.mode-Gallery .group-head {
+  flex-direction: column;
+  padding: 4px;
+  font-size: 11px;
+  justify-content: center;
+  gap: 3px;
+  line-height: 1.15;
+}
+.app:has(.mode-Gallery) .selection-bar {
+  bottom: auto;
+  top: 125px;
+  opacity: 0.96;
+}
+.app:has(.mode-Gallery) .selection-bar:has([aria-label="Copy filename"]) {
+  display: none;
+}
+.view-options {
+  min-width: 230px;
+}
+.view-options label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.view-options input {
+  accent-color: var(--accent);
+}
+.view-options .choices {
+  display: flex;
+  margin: 4px;
+  background: var(--soft);
+  border-radius: 6px;
+  padding: 2px;
+}
+.choices button {
+  font-size: 12px;
+  justify-content: center;
+  width: auto;
+  flex: 1;
+  min-height: 28px;
+}
+.choices button[aria-pressed="true"] {
+  background: var(--bg);
+  color: var(--accent);
+  box-shadow: 0 1px 3px #0001;
+}
+.popup hr {
+  margin: 5px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.tools .popup,
+.context.popup {
+  max-height: calc(100dvh - 144px);
+  overflow: auto;
+}
+.context.popup {
+  position: fixed;
+  z-index: 35;
+  padding: 5px;
+  min-width: 226px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: 0 5px 20px #11132a20;
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+.context.popup button {
+  gap: 10px;
+}
+.context.popup button:focus-visible {
+  outline: none;
+  background: var(--highlight);
+}
+.context.popup button svg:first-child {
+  margin-left: 0;
+  width: 15px;
+  color: var(--muted);
+}
+.context.popup .danger svg {
+  color: inherit;
+}
+.tools .menu:not(.libraries) > button {
+  padding: 0 7px;
+  gap: 5px;
+}
+.tools .menu:not(.libraries) > button span {
+  max-width: 100px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tools .menu:not(.libraries) > button svg:last-child:not(:only-child) {
+  width: 12px;
+}
+.tools .zoom {
+  min-width: 50px;
+}
+@media (max-width: 1100px) {
+  .tools .menu:not(.libraries) > button span,
+  .tools .menu:not(.libraries) > button svg:last-child:not(:only-child) {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .tools .menu:not(.libraries) > button {
+    padding: 0 4px;
+  }
+  .tools .libraries {
+    max-width: 85px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.reduced) .surface {
+    animation: appear 0.095s ease-out;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0.82;
+    }
+  }
+}

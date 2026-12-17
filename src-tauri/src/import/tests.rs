@@ -35,6 +35,7 @@ fn query(scope: &str, text: &str) -> Query {
         order: "added".into(),
         text: text.into(),
         format: String::new(),
+        ..Default::default()
     }
 }
 #[test]
@@ -341,5 +342,113 @@ fn decoders_and_fallbacks_handle_mixed_sources() -> Result<()> {
     let r = import(&lib, &src)?;
     assert_eq!(r.failed, 0, "{:?}", r.errors);
     assert_eq!(r.imported, 11);
+    Ok(())
+}
+
+#[test]
+fn sort_groups_and_ranges_follow_real_imports() -> Result<()> {
+    use crate::catalog::RangeSelection;
+    let (_d, mut lib, src) = setup()?;
+    for (name, w, h) in [
+        ("gamma.png", 70, 40),
+        ("Alpha.png", 30, 60),
+        ("Beta.png", 30, 40),
+    ] {
+        image::DynamicImage::new_rgb8(w, h).save(src.join(name))?;
+    }
+    fs::write(src.join("Photo.jpg"), PHOTO)?;
+    assert_eq!(import(&lib, &src)?.imported, 4);
+    let mut q = query("all", "");
+    for key in [
+        "name", "added", "modified", "width", "height", "bytes", "format", "ratio", "favorite",
+    ] {
+        q.order = key.to_string();
+        q.direction = "asc".into();
+        let asc = lib.page(q.clone(), 0, 4)?;
+        if key == "ratio" {
+            assert_eq!(asc.items[0].name, "Alpha.png");
+        }
+        q.direction = "desc".into();
+        let desc = lib.page(q.clone(), 0, 4)?;
+        assert!(asc
+            .items
+            .iter()
+            .map(|a| a.id)
+            .eq(desc.items.iter().rev().map(|a| a.id)));
+    }
+    q.order = "name".into();
+    q.direction = "asc".into();
+    for key in ["bytes", "added", "modified", "format"] {
+        q.group = key.into();
+        let p = lib.page(q.clone(), 0, 2)?;
+        assert_eq!(p.groups.iter().map(|g| g.1).sum::<usize>(), 4);
+        assert!(lib.page(q.clone(), 2, 2)?.groups.is_empty());
+    }
+    let p = lib.page(q.clone(), 0, 4)?;
+    assert_eq!(
+        p.groups,
+        vec![("JPG".to_string(), 1), ("PNG".to_string(), 3)]
+    );
+    assert_eq!(p.items[1].name, "Alpha.png");
+    let spec = || RangeSelection {
+        query: q.clone(),
+        total: 4,
+        revision: p.revision,
+        ranges: vec![(0, 1), (2, 4)],
+    };
+    let ids = lib.resolve(spec())?;
+    assert_eq!(ids, vec![p.items[0].id, p.items[2].id, p.items[3].id]);
+    assert!(lib
+        .resolve(RangeSelection {
+            ranges: vec![(0, 3), (1, 4)],
+            ..spec()
+        })
+        .is_err());
+    manage::change(&mut lib.db, &ids, "trash")?;
+    assert!(lib.resolve(spec()).is_err());
+    assert_eq!(lib.page(q.clone(), 0, 4)?.total, 1);
+    manage::change(&mut lib.db, &ids, "restore")?;
+    assert_eq!(lib.page(q.clone(), 0, 4)?.total, 4);
+    assert!(lib
+        .page(
+            Query {
+                order: "unknown".into(),
+                ..q
+            },
+            0,
+            2
+        )
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn grouped_snapshot_is_stable_during_prepend() -> Result<()> {
+    use crate::catalog::RangeSelection;
+    let (_d, mut lib, src) = setup()?;
+    generate(&src, 10)?;
+    import(&lib, &src)?;
+    let q = Query {
+        group: "format".into(),
+        ..query("all", "")
+    };
+    let before = lib.page(q.clone(), 0, 10)?;
+    let extra = src.join("arrival.jpg");
+    fs::write(&extra, PHOTO)?;
+    import(&lib, &extra)?;
+    let pinned = lib.page_at(q.clone(), 0, 10, Some(10))?;
+    assert_eq!(pinned.total, 10);
+    assert_eq!(pinned.items[0].id, before.items[0].id);
+    assert!(lib
+        .resolve(RangeSelection {
+            query: q.clone(),
+            revision: pinned.revision,
+            ranges: vec![(0, 10)],
+            total: 10
+        })
+        .is_err());
+    let fresh = lib.page(q, 0, 10)?;
+    assert_eq!(fresh.total, 11);
+    assert_eq!(fresh.items[0].name, "arrival.jpg");
     Ok(())
 }

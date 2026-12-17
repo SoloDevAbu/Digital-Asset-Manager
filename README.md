@@ -1,14 +1,22 @@
 # Digital Asset Manager
 
-A local desktop library for creative assets. Phase 2 supports managed file and folder imports, Trash and restoration, creating, opening, closing and restoring libraries, browsing assets, prefix search, format filtering, sorting, ratings, favorites and inspection. The first view offers **New library** and **Open library**. Choose a parent folder when creating a library and the folder containing `library.json` when opening one. The library selector includes information and Close library.
+A local desktop library for creative assets. Phase 3 adds four virtualized browsing modes, grouping, range selection and persistent layout controls. The app supports managed file and folder imports, Trash and restoration, creating, opening, closing and restoring libraries, browsing assets, prefix search, format filtering, sorting, ratings, favorites and inspection. The first view offers **New library** and **Open library**. Choose a parent folder when creating a library and the folder containing `library.json` when opening one. The library selector includes information and Close library.
 
 New libraries start empty. Open **Import** to choose multiple files or folders, or drop them anywhere in the desktop window. The app copies files into the selected library and skips identical content. Keep the source until you verify your copies. You can minimize the activity panel, pause, resume, retry errors or cancel. Completed copies remain in the library.
 
-Click to select. Hold Command on macOS or Ctrl on Windows and Linux to toggle more assets, up to 1,000. The floating selection bar opens the managed copy, reveals it in the file manager, copies its name or path, changes favorites and moves items to Trash. Open Trash to restore, delete selected copies permanently or empty it. Permanent deletion requires confirmation. External sources stay in place.
+Click to select. Hold Command on macOS or Ctrl on Windows and Linux to toggle assets. Shift extends a range. Drag a rectangle to select visible items or use Command/Ctrl + A for all matches. The floating selection bar opens the managed copy, reveals it in the file manager, copies its name or path, changes favorites and moves items to Trash. Open Trash to restore, delete selected copies permanently or empty it. Permanent deletion requires confirmation. External sources stay in place.
 
-**Before opening a Phase 1 library**, close the old app and back up the whole directory. Opening it upgrades the database transactionally. Use a backup to return to the previous version. One process at a time can hold a library open.
+**Before opening a Phase 1 or 2 library**, close the old app and back up the whole directory. Opening it upgrades the database transactionally. Use a backup to return to the previous version. One process at a time can hold a library open.
 
 See [Import and thumbnail architecture, format support and licensing](docs/imports.md) and [benchmark results](docs/phase-two-performance.md). Assets and thumbnails stay local. No accounts, telemetry, external APIs, web fonts or runtime CDN access are needed.
+
+## Browse a library
+
+Use Command on macOS and Ctrl elsewhere. The modifier plus 1, 2, 3 or 4 switches between Grid, Masonry, List and Gallery. The size slider and plus/minus shortcuts control tiles, row height or filmstrip size. **View preferences** controls spacing, fit, labels, density and list columns. Click a column title to sort, drag its grip to move it or drag its right edge to resize. Keyboard users can focus grips and dividers and use the arrow keys. Double-click a tile for Gallery. Right-click a selection for actions or the background for import and display controls.
+
+Use arrows, Home, End and Page Up/Down to navigate. Hold Shift to extend selection. Escape clears the selection. Delete moves it to Trash. Command + Backspace works on macOS. Command/Ctrl + F or K focuses search and Command/Ctrl + I toggles the inspector. Changing the sort, grouping or search clears the current selection to avoid acting on different results.
+
+See [browsing architecture](docs/browsing.md) and [performance checks](docs/phase-three-performance.md) for the tested workloads, limitations and reproduction steps.
 
 ## Develop
 
@@ -49,7 +57,7 @@ Choose 1000, 10000, 100000 or 500000. Use `metadata` instead of `photos` to skip
 | `pnpm test:e2e` | After building, Playwright serves dist on 4173 with an injected test bridge, tests offline interaction and captures screenshots |
 | `cargo fmt --manifest-path src-tauri/Cargo.toml --check` | Rust formatting |
 | `pnpm test:rust` | Import, duplicate, cancellation, recovery, migration, cache, Trash and 100K database tests |
-| `pnpm test:native` | Builds a temporary test catalog and an instrumented debug binary, imports real JPEGs through the webview and Rust IPC, checks duplicate handling, Trash and restoration and saves reports/native.log |
+| `pnpm test:native` | Builds a temporary test catalog and an instrumented debug binary, imports real JPEGs through the webview and Rust IPC, checks all four views, duplicate handling, Trash and restoration and saves reports/native.log |
 
 Reports include JUnit XML, PNGs and Playwright failure traces. Native smoke uses a graphical session or the Cloud runner. Native tests exercise DOM interaction inside the webview. Manual platform testing covers the operating system folder picker, installer UX and signing.
 

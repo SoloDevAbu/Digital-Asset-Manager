@@ -33,6 +33,7 @@ interface Props {
   session: number;
   workers: number;
   open: boolean;
+  direct?: string;
   close: () => void;
   update: (l: Library) => void;
   locate: (id: number) => void;
@@ -41,6 +42,7 @@ interface Props {
 export function Imports({
   session,
   workers,
+  direct,
   open,
   close,
   update,
@@ -107,6 +109,9 @@ export function Imports({
   }
   const run = useRef(start);
   run.current = start;
+  useEffect(() => {
+    if (direct) void run.current(direct);
+  }, [direct]);
   useEffect(() => {
     if (
       !("__TAURI_INTERNALS__" in window) ||

@@ -182,7 +182,12 @@ pub fn render(path: &Path, edge: u32) -> Result<Vec<u8>> {
         let orient = dec
             .orientation()
             .unwrap_or(image::metadata::Orientation::NoTransforms);
-        let mut img = DynamicImage::from_decoder(dec)?.thumbnail(edge, edge);
+        let decoded = DynamicImage::from_decoder(dec)?;
+        let mut img = if w <= edge && h <= edge {
+            decoded
+        } else {
+            decoded.thumbnail(edge, edge)
+        };
         img.apply_orientation(orient);
         img
     };

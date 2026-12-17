@@ -28,7 +28,7 @@ pub struct Library {
     _lock: fs::File,
     pub db: Connection,
     pub revision: i64,
-    pub view: Option<(crate::catalog::Query, Vec<i64>)>,
+    pub view: Option<crate::catalog::View>,
 }
 
 pub fn valid_name(name: &str) -> Result<()> {
@@ -63,6 +63,7 @@ pub fn create(parent: &Path, name: &str) -> Result<Library> {
     let tx = db.transaction()?;
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(include_str!("../migrations/002.sql"))?;
+    tx.execute_batch(include_str!("../migrations/003.sql"))?;
     tx.execute("INSERT INTO libraries VALUES(1,?1,unixepoch())", [name])?;
     tx.commit()?;
     let file = fs::File::create_new(root.join("library.json"))?;
@@ -118,9 +119,12 @@ pub fn open(root: &Path) -> Result<Library> {
     let lock = lock_library(root)?;
     let mut db = writer(root)?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version == 1 {
+    if version < 3 {
         let tx = db.transaction()?;
-        tx.execute_batch(include_str!("../migrations/002.sql"))?;
+        if version == 1 {
+            tx.execute_batch(include_str!("../migrations/002.sql"))?;
+        }
+        tx.execute_batch(include_str!("../migrations/003.sql"))?;
         tx.commit()?;
     }
     crate::storage::recover(root, &db)?;
@@ -152,7 +156,7 @@ pub fn writer(root: &Path) -> Result<Connection> {
     let id: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(
-        id == 1145130289 && matches!(version, 1 | 2),
+        id == 1145130289 && matches!(version, 1..=3),
         "Unsupported catalog"
     );
     configure(&db)?;
