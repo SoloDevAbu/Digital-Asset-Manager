@@ -52,17 +52,21 @@ pub fn target(root: &Path, hash: &str, ext: &str, create: bool) -> Result<PathBu
     Ok(path)
 }
 pub fn managed(root: &Path, db: &Connection, id: i64) -> Result<PathBuf> {
-    let (hash, ext, path): (String, String, String) = db
+    Ok(managed_info(root, db, id)?.0)
+}
+
+pub fn managed_info(root: &Path, db: &Connection, id: i64) -> Result<(PathBuf, i64)> {
+    let (hash, ext, path, side): (String, String, String, i64) = db
         .query_row(
-            "SELECT digest,ext,path FROM managed JOIN assets ON asset=id WHERE id=?",
+            "SELECT digest,ext,path,max(width,height) FROM managed JOIN assets ON asset=id WHERE id=?",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .context("No managed original")?;
     ensure!(path == relative(&hash, &ext)?, "Unexpected original path");
     let p = target(root, &hash, &ext, false)?;
     ensure!(p.is_file(), "Original unavailable");
-    Ok(p)
+    Ok((p, side))
 }
 pub fn staging(root: &Path) -> Result<PathBuf> {
     folder(&root.join("originals"))?;

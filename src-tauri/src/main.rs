@@ -223,7 +223,7 @@ async fn thumbnail(
                 lib.root.clone(),
                 thumbnails::previous(&lib.db, key, edge)?,
                 if key < 0 {
-                    Some(storage::managed(
+                    Some(storage::managed_info(
                         &lib.root,
                         &lib.db,
                         key.checked_neg().context("Unknown key")?,
@@ -233,31 +233,48 @@ async fn thumbnail(
                 },
             ))
         })?;
-        let (data, version, changed) = if let Some(path) = src {
-            thumbnails::load_file(&root, key, edge, previous, &path)?
-        } else {
-            thumbnails::load(&root, key, edge, previous)?
+        let store = |edge, version: &str, data: &[u8], changed| {
+            s.with(session, |lib| {
+                if key < 0 {
+                    ensure!(
+                        lib.db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM managed WHERE asset=?)",
+                            [-key],
+                            |r| r.get::<_, bool>(0)
+                        )?,
+                        "Asset removed"
+                    );
+                }
+                lib.store_thumb(
+                    key,
+                    edge,
+                    version,
+                    data,
+                    changed,
+                    limit.clamp(16, 4096) * 1048576,
+                )
+            })
         };
-        s.with(session, |lib| {
-            if key < 0 {
-                ensure!(
-                    lib.db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM managed WHERE asset=?)",
-                        [-key],
-                        |r| r.get::<_, bool>(0)
-                    )?,
-                    "Asset removed"
-                );
+        let (data, version, changed) = match src {
+            Some((path, side))
+                if side > 512
+                    && edge < 512
+                    && !path.extension().is_some_and(|ext| ext == "svg") =>
+            {
+                thumbnails::from_preview(
+                    &root,
+                    key,
+                    edge,
+                    previous,
+                    &path,
+                    || s.with(session, |lib| thumbnails::previous(&lib.db, key, 512)),
+                    |stamp, bytes| store(512, stamp, bytes, true),
+                )?
             }
-            lib.store_thumb(
-                key,
-                edge,
-                &version,
-                &data,
-                changed,
-                limit.clamp(16, 4096) * 1048576,
-            )
-        })?;
+            Some((path, _)) => thumbnails::load_file(&root, key, edge, previous, &path)?,
+            None => thumbnails::load(&root, key, edge, previous)?,
+        };
+        store(edge, &version, &data, changed)?;
         Ok(tauri::ipc::Response::new(data))
     })
     .await
@@ -278,6 +295,11 @@ async fn trim_cache(state: tauri::State<'_, Shared>, session: u64, limit: i64) -
 #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
 #[tauri::command]
 fn finish_smoke(app: AppHandle, report: String) {
+    if report.starts_with("MARK ERROR ") {
+        println!("{report}");
+        app.exit(1);
+        return;
+    }
     if report.starts_with("MARK ") {
         println!("{report}");
         return;
@@ -314,6 +336,17 @@ fn main() {
                 .expect("Start native checks");
         }
     });
+    let context = tauri::generate_context!();
+    // Benchmarks must start clean even if a previous run finished in Gallery.
+    // Never write test view choices into the installed app's preference store.
+    #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
+    let context = {
+        let mut isolated = context;
+        for window in &mut isolated.config_mut().app.windows {
+            window.incognito = true;
+        }
+        isolated
+    };
     builder
         .invoke_handler(tauri::generate_handler![
             library_action,
@@ -329,6 +362,6 @@ fn main() {
             #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
             finish_smoke
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Run desktop");
 }

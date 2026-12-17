@@ -200,6 +200,8 @@
   }
   try {
     await wait(".tile");
+    if (!find(".mode-Grid .tile"))
+      throw new Error("Expected fresh Grid preferences at launch");
     await mark("grid");
     let grid;
     if (window.__benchmark) {
@@ -372,6 +374,17 @@
       }),
     );
   } catch (e) {
-    await mark("ERROR " + e.message);
+    const grid = find(".grid-scroll");
+    await mark(
+      "ERROR " +
+        JSON.stringify({
+          message: e.message,
+          scope: grid?.dataset.scope,
+          scroll: grid?.scrollTop,
+          height: grid?.scrollHeight,
+          first: find(".tile")?.dataset.index,
+          alert: find('[role="alert"]')?.textContent,
+        }),
+    );
   }
 })();

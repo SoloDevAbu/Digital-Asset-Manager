@@ -452,3 +452,47 @@ fn grouped_snapshot_is_stable_during_prepend() -> Result<()> {
     assert_eq!(fresh.items[0].name, "arrival.jpg");
     Ok(())
 }
+
+#[test]
+fn managed_grid_tiers_share_a_bounded_preview() -> Result<()> {
+    let (_d, mut lib, src) = setup()?;
+    image::DynamicImage::new_rgb8(2048, 1024).save(src.join("wide.png"))?;
+    assert_eq!(import(&lib, &src)?.imported, 1);
+    let (path, side) = storage::managed_info(&lib.root, &lib.db, 1)?;
+    assert_eq!(side, 2048);
+    let root = lib.root.clone();
+    let budget = 16 << 20;
+    for (edge, should_generate) in [(128, true), (256, false)] {
+        let mut generated = false;
+        let prior = thumbnails::previous(&lib.db, -1, 512)?;
+        let (data, version, changed) = thumbnails::from_preview(
+            &root,
+            -1,
+            edge,
+            None,
+            &path,
+            || Ok(prior),
+            |stamp, bytes| {
+                generated = true;
+                assert_eq!(image::load_from_memory(bytes)?.width(), 512);
+                lib.store_thumb(-1, 512, stamp, bytes, true, budget)
+            },
+        )?;
+        assert_eq!(generated, should_generate);
+        assert_eq!(image::load_from_memory(&data)?.width(), edge);
+        lib.store_thumb(-1, edge, &version, &data, changed, budget)?;
+        let hit = thumbnails::from_preview(
+            &root,
+            -1,
+            edge,
+            Some(version),
+            &path,
+            || panic!("small tier already cached"),
+            |_, _| unreachable!(),
+        )?;
+        assert!(!hit.2);
+    }
+    lib.trim_step(0, 64)?;
+    assert!(thumbnails::previous(&lib.db, -1, 512)?.is_none());
+    Ok(())
+}

@@ -51,6 +51,8 @@ done
 pnpm exec playwright test --workers=1
 ```
 
+The instrumented native runners use a private WebView and check for a fresh Grid at startup. Previously a mixed-mode run could leave Gallery selected for the next vertical scroll test. That invalid run is excluded. Production still persists preferences and Playwright checks persistence across reloads.
+
 The first desktop command runs 1,800 animation frames, 36 jumps and 24 scope switches. The second uses the warmed catalog. Each mode advances 320 frames followed by seven jumps. It samples DOM size every 12 frames. The slow count tracks intervals over 25 ms as a proxy for missed frames. Request counters are deltas at render time during continuous scrolling. They cover page loads and thumbnail starts and memory hits, excluding jumps, other IPC and in-flight sharing. Jumps wait for two callbacks and a mounted tile. Gallery steps wait for an image element. These measure feedback, not completed image presentation.
 
 The switching stage includes 24 Gallery steps, 24 mode changes, 24 size changes, 20 sidebar changes and selecting all active results. After seven seconds of recovery, four further passes scroll 120 frames per mode. The last ten seconds measure settled memory. A short soak cannot prove the absence of leaks. Playwright measures rectangle selection, an exact 100,000-row selection and viewport resizing separately using the browser bridge. Run on physical Windows and macOS devices to assess display frames, longer sessions and varied media.
