@@ -6,8 +6,10 @@ export interface Library {
   path: string;
   created: number;
   counts: Record<string, number>;
-  folders: [number, string][];
-  tags: [number, string][];
+  labels?: [number, string, string, number][];
+  undo?: boolean;
+  redo?: boolean;
+  revision?: number;
   formats: string[];
 }
 export interface Asset {
@@ -21,6 +23,8 @@ export interface Asset {
   modified: number;
   preview: number | null;
   favorite: boolean;
+  stars?: number;
+  label?: number | null;
   trashed?: boolean;
 }
 export interface Detail {
@@ -73,8 +77,11 @@ export const size = (n: number) =>
 export const sections: Record<string, string> = {
   all: "All Assets",
   recent: "Recently Added",
+  viewed: "Recently Viewed",
   favorites: "Favorites",
+  unorganized: "Unorganized",
   untagged: "Untagged",
+  unrated: "Unrated",
   trash: "Trash",
 };
 export const defaultQuery: Query = {
@@ -95,6 +102,7 @@ export const sorts = {
   width: "Width",
   height: "Height",
   ratio: "Aspect ratio",
+  stars: "Rating",
   favorite: "Favorite",
 };
 export const groups = {
@@ -115,6 +123,7 @@ export const columns = {
   bytes: "File size",
   added: "Date added",
   modified: "Date modified",
+  stars: "Rating",
   favorite: "Favorite",
 };
 export type Column = keyof typeof columns;

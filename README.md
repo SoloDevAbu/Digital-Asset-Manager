@@ -1,12 +1,22 @@
 # Digital Asset Manager
 
-A local desktop library for creative assets. Phase 3 adds four virtualized browsing modes, grouping, range selection and persistent layout controls. The app supports managed file and folder imports, Trash and restoration, creating, opening, closing and restoring libraries, browsing assets, prefix search, format filtering, sorting, ratings, favorites and inspection. The first view offers **New library** and **Open library**. Choose a parent folder when creating a library and the folder containing `library.json` when opening one. The library selector includes information and Close library.
+A local desktop library for creative assets. Phase 4 adds nested folders, collections, tags, ratings and color labels to Grid, Masonry, List and Gallery. The app supports managed file and folder imports, Trash and restoration, creating, opening, closing and restoring libraries, browsing assets, prefix search, format filtering, sorting, ratings, favorites and inspection. The first view offers **New library** and **Open library**. Choose a parent folder when creating a library and the folder containing `library.json` when opening one. The library selector includes information and Close library.
 
 New libraries start empty. Open **Import** to choose multiple files or folders, or drop them anywhere in the desktop window. The app copies files into the selected library and skips identical content. Keep the source until you verify your copies. You can minimize the activity panel, pause, resume, retry errors or cancel. Completed copies remain in the library. You can keep browsing during import. In the default newest-first view, scroll back to the top to see newly added items.
 
 Click to select. Hold Command on macOS or Ctrl on Windows and Linux to toggle assets. Shift extends a range. Drag a rectangle to select visible items or use Command/Ctrl + A for all matches. The floating selection bar opens the managed copy, reveals it in the file manager, copies its name or path, changes favorites and moves items to Trash. Open Trash to restore, delete selected copies permanently or empty it. Permanent deletion requires confirmation. External sources stay in place.
 
-**Before opening a Phase 1 or 2 library**, close the old app and back up the whole directory. Opening it upgrades the database transactionally. Use a backup to return to the previous version. One process at a time can hold a library open.
+**Before opening a Phase 1, 2 or 3 library**, close the old app and back up the whole directory. Opening it upgrades the database transactionally. Use a backup to return to the previous version. One process at a time can hold a library open.
+
+## Organize a library
+
+- Use **+** beside Folders or Collections. Double-click a name or press F2 and Enter to rename. Right-click for details, nesting, movement and deletion. Choose a selected asset for a collection cover. Select **Include subfolders** on the breadcrumb to browse a branch. Counts beside names refer to direct members.
+- Drag a selection to a folder to move its single filing location, or to a collection to add another membership. Drop external files on either to import there. Existing duplicates keep their current memberships. Drag a branch onto a row to nest it, or onto its upper edge to insert before it. Escape cancels an internal drag. You can also use the inspector and the options next to a destination.
+- Enter or paste comma-separated tags in the inspector. Press Enter to apply, or use the arrow keys to choose a suggestion. Click a chip to browse its members. Use **Manage tags** to group, merge, recolor or delete tags. Configure the seven labels under **Settings → Color labels**.
+- Press **F** to toggle favorites, **1–5** to rate or **0** to clear. Use the Ratings row near the bottom of the sidebar to browse a rating. The inspector shows mixed values, combined size and shared memberships for a range.
+- Use **Ctrl/Command + Z** to undo and **Ctrl/Command + Shift + Z** to redo. Filing, tag and collection assignments, favorites, stars, labels and tree moves or renames have bounded history. Deleting branches, deleting or merging tags and changing Trash contents clear it. Organization changes leave original bytes and embedded metadata intact.
+
+See [organization architecture and release tests](docs/organization.md) for limits, migration details, benchmarking and licensing.
 
 See [Import and thumbnail architecture, format support and licensing](docs/imports.md) and [benchmark results](docs/phase-two-performance.md). Assets and thumbnails stay local. No accounts, telemetry, external APIs, web fonts or runtime CDN access are needed.
 

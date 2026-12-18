@@ -16,6 +16,7 @@ export const viewDefaults = {
   names: true,
   meta: true,
   badges: true,
+  ratings: false,
   fit: "Fill" as "Fill" | "Fit" | "Original",
   fields: Object.keys(columns) as Column[],
   widths: {
@@ -26,6 +27,7 @@ export const viewDefaults = {
     added: 126,
     modified: 132,
     favorite: 86,
+    stars: 94,
   },
   order: "added" as Order,
   direction: "desc" as "desc" | "asc",
@@ -51,9 +53,11 @@ const storage = "dam.preferences.1";
 export function usePreferences() {
   const [prefs, set] = useState(() => {
     try {
+      const saved = JSON.parse(localStorage.getItem(storage) || "{}");
       return {
         ...defaults,
-        ...JSON.parse(localStorage.getItem(storage) || "{}"),
+        ...saved,
+        widths: { ...defaults.widths, ...saved.widths },
       } as Preferences;
     } catch {
       return defaults;

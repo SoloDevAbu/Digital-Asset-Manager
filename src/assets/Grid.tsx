@@ -110,7 +110,7 @@ export function Grid({
   );
   const tilePrefs = useMemo(
     () => p,
-    [p.mode, p.fields, p.widths, p.names, p.meta, p.badges],
+    [p.mode, p.fields, p.widths, p.names, p.meta, p.badges, p.ratings],
   );
   const strip = p.mode === "Gallery";
   const list = p.mode === "List";
@@ -158,6 +158,23 @@ export function Grid({
     if (sole !== undefined && resolved)
       picks.pick({ asset: resolved, index: sole }, pages.revision);
   }, [sole, resolved]);
+  const focused = pick.focus && pages.item(pick.focus.index);
+  useLayoutEffect(() => {
+    if (
+      focused &&
+      pick.focus &&
+      focused.id === pick.focus.asset.id &&
+      focused !== pick.focus.asset &&
+      pages.isFresh(Math.floor(pick.focus.index / PAGE))
+    ) {
+      picks.set(
+        pick.spans,
+        pick.revision,
+        { ...pick.focus, asset: focused },
+        pick.anchor,
+      );
+    }
+  }, [focused, pick.focus]);
   const next = target && pages.item(target.index);
   const position = (i: number) => flow.offset(i);
   const setPosition = (y: number) => {
@@ -416,7 +433,7 @@ export function Grid({
       !total ||
       context ||
       (e.target as HTMLElement).closest(
-        ".group-head,.list-head,.heart,.new-items",
+        ".group-head,.list-head,.heart,.new-items,.tile",
       )
     )
       return;

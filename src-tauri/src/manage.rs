@@ -4,11 +4,11 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 
 fn visibility(db: &Connection, id: i64, restore: bool) -> Result<()> {
-    let (format,folder,star,tagless):(String,Option<i64>,bool,bool)=db.query_row(
- "SELECT format,folder,EXISTS(SELECT 1 FROM favorites WHERE asset=?1),NOT EXISTS(SELECT 1 FROM asset_tags WHERE asset=?1) FROM assets WHERE id=?1 AND trashed=?2",params![id,restore],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).context("Selection changed")?;
+    let (format,star,tagless):(String,bool,bool)=db.query_row(
+ "SELECT format,EXISTS(SELECT 1 FROM favorites WHERE asset=?1),NOT EXISTS(SELECT 1 FROM asset_tags WHERE asset=?1) FROM assets WHERE id=?1 AND trashed=?2",params![id,restore],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).context("Selection changed")?;
     let delta = if restore { 1 } else { -1 };
     if restore {
-        let (pos, untagged): (i64, Option<i64>) = db.query_row(
+        let (pos, _untagged): (i64, Option<i64>) = db.query_row(
             "SELECT pos,untagged FROM archived WHERE rowid=?",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?)),
@@ -20,7 +20,7 @@ fn visibility(db: &Connection, id: i64, restore: bool) -> Result<()> {
         if tagless {
             db.execute(
                 "INSERT INTO positions VALUES('untagged',?,?)",
-                params![untagged.unwrap_or(pos), id],
+                params![pos, id],
             )?;
         }
         db.execute("INSERT INTO search(rowid,name,tags,description,asset) SELECT pos+1,name,tags,description,asset FROM archived WHERE rowid=?",[id])?;
@@ -51,10 +51,6 @@ fn visibility(db: &Connection, id: i64, restore: bool) -> Result<()> {
     if tagless {
         bump(db, "untagged", delta)?;
     }
-    if let Some(f) = folder {
-        bump(db, &format!("folder:{f}"), delta)?;
-    }
-    db.execute("UPDATE counts SET total=total+? WHERE scope IN (SELECT 'tag:'||tag FROM asset_tags WHERE asset=?)",params![delta,id])?;
     Ok(())
 }
 
@@ -64,6 +60,7 @@ pub fn change(db: &mut Connection, ids: &[i64], action: &str) -> Result<()> {
         "Select up to 1,000,000 assets"
     );
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute("DELETE FROM edits", [])?;
     for &id in ids {
         match action {
             "restore" | "trash" => visibility(&tx, id, action == "restore")?,
@@ -118,6 +115,7 @@ pub fn purge(root: &Path, db: &mut Connection, ids: &[i64], empty: bool) -> Resu
             }
         }
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM edits", [])?;
         for &id in &batch {
             tx.execute(
                 "INSERT INTO pending SELECT digest,ext FROM managed WHERE asset=?",

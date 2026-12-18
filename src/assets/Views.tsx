@@ -176,8 +176,12 @@ export const Tile = memo(function Tile({
         priority={priority}
         edge={edge}
       />
+      {!!a.label && <i className={"label-dot label-" + a.label} />}
       {!list && !strip && (
         <>
+          {p.ratings && !!a.stars && (
+            <span className="card-stars">★ {a.stars}</span>
+          )}
           {p.badges && <span className="badge">{a.format}</span>}
           {star}
         </>
@@ -196,6 +200,7 @@ export const Tile = memo(function Tile({
       onClick={(e) => choose({ asset: a, index }, e)}
       onDoubleClick={open}
       data-index={index}
+      data-trashed={!!a.trashed}
       data-managed={a.preview != null && a.preview < 0 ? "true" : undefined}
       style={list ? { gridTemplateColumns: template(p) } : undefined}
     >
@@ -207,6 +212,12 @@ export const Tile = memo(function Tile({
                 {photo}
                 <strong>{a.name}</strong>
               </>
+            ) : k === "stars" ? (
+              a.stars ? (
+                <span className="gold">{"★".repeat(a.stars)}</span>
+              ) : (
+                "—"
+              )
             ) : k === "favorite" ? (
               star
             ) : k === "width" ? (

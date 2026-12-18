@@ -18,6 +18,7 @@ use std::{
 
 #[derive(Default)]
 pub struct Control {
+    pub destination: Option<(String, i64)>,
     paused: Mutex<bool>,
     readers: AtomicUsize,
     wake: Condvar,
@@ -32,6 +33,12 @@ impl Drop for Foreground {
     }
 }
 impl Control {
+    pub fn with_destination(destination: Option<(String, i64)>) -> Self {
+        Self {
+            destination,
+            ..Default::default()
+        }
+    }
     pub fn foreground(self: &std::sync::Arc<Self>) -> Foreground {
         self.readers.fetch_add(1, SeqCst);
         Foreground(self.clone())
@@ -192,7 +199,13 @@ pub fn run(
             }
             let tick = last.elapsed() >= Duration::from_millis(220);
             if batch.len() >= 32 || tick || finished {
-                if let Err(e) = commit::commit(root, &mut db, &mut batch, &mut report) {
+                if let Err(e) = commit::commit(
+                    root,
+                    &mut db,
+                    &mut batch,
+                    &mut report,
+                    control.destination.as_ref(),
+                ) {
                     control.set("cancel");
                     return Err(e);
                 }

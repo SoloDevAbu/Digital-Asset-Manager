@@ -50,7 +50,22 @@ export function preview({
         (total * label.filter((t) => t === i).length) / 16,
       )),
   );
+  const colors = [
+    "#e35959",
+    "#f38835",
+    "#e6b82c",
+    "#39ac7c",
+    "#528beb",
+    "#9863de",
+    "#88909f",
+  ];
   const demo = {
+    labels: ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"].map(
+      (name, i) => [i + 1, name, colors[i], 0],
+    ),
+    revision: 1,
+    undo: false,
+    redo: false,
     session: 1,
     name: "Studio Library",
     path: "~/Pictures/Studio Library",
@@ -65,6 +80,7 @@ export function preview({
   const favorite = (id: number) => changed.get(id) ?? id % 5 === 0;
   let current = demo;
   type Args = {
+    request: any;
     action: string;
     name: string;
     query: Query;
@@ -75,6 +91,40 @@ export function preview({
     stars?: number;
     favorite?: boolean;
   };
+  const entries: any[] = [];
+  for (const [kind, names] of Object.entries({
+    folder: folders,
+    tag: tags,
+    collection: ["Campaign selects", "Inspiration board"],
+  })) {
+    names.forEach((name, i) =>
+      entries.push({
+        kind,
+        id: i + 1,
+        name,
+        uses: counts[kind + ":" + i] || 0,
+        parent: null,
+        expanded: 0,
+        color: colors[(i + 2) % 7],
+      }),
+    );
+  }
+  const meta = new Map<number, any>();
+  const past: (() => void)[] = [],
+    future: (() => void)[] = [];
+  const edited = (id: number) =>
+    meta.get(id) || {
+      label: 0,
+      folder: (id % 4) + 1,
+      tag: [label[id % 16] + 1],
+      collection: [],
+    };
+  const selected = (r: any) =>
+    r.ids ||
+    r.selection?.ranges.flatMap(([a, b]: number[]) =>
+      Array.from({ length: Math.min(b - a, 1024) }, (_, i) => a + i),
+    ) ||
+    [];
   async function invoke(cmd: string, args: Args) {
     const { action, id, key, query, start, limit } = args;
     if (cmd === "library_action") {
@@ -91,6 +141,153 @@ export function preview({
           tags: [],
         };
       return { ...current };
+    }
+    if (cmd === "org_read" || cmd === "organize") {
+      const r = args.request,
+        k = r.kind,
+        s = selected(r);
+      const row = entries.find((t) => t.kind === k && t.id === r.id);
+      if (r.action === "viewed") return 1;
+      if (r.action === "browse") {
+        const all = entries.filter(
+          (t) =>
+            t.kind === k &&
+            (!r.category || r.category === t.category) &&
+            (!r.search ||
+              t.name.toLowerCase().includes(r.search.toLowerCase())) &&
+            (r.filter !== "unused" || !t.uses),
+        );
+        const items: any[] = [];
+        function walk(parent: number | null, depth: number) {
+          for (const x of all.filter((a) => a.parent === parent)) {
+            items.push({
+              ...x,
+              depth,
+              children: +all.some((a) => a.parent === x.id),
+            });
+            if (x.expanded && depth < 32) walk(x.id, depth + 1);
+          }
+        }
+        if (r.search || r.filter) items.push(...all);
+        else walk(null, 0);
+        return {
+          items: items.slice(r.start, r.start + 96),
+          total: items.length,
+        };
+      }
+      if (r.action === "trail") return row ? [row] : [];
+      if (r.action === "summary") {
+        const first = edited(s[0] || 0);
+        const group = (kind: string) =>
+          entries
+            .filter((x) => x.kind === kind && first[kind].includes(x.id))
+            .map((x) => ({ ...x, n: s.length }));
+        return {
+          ...first,
+          location: entries.find(
+            (t) => t.kind === "folder" && t.id === first.folder,
+          )?.name,
+          count: s.length,
+          bytes: s.length * 3265000,
+          tag: group("tag"),
+          collection: group("collection"),
+          stars: ratings.get(s[0]) ?? 4,
+        };
+      }
+      if (r.action === "expandAll")
+        entries
+          .filter((t) => t.kind === k)
+          .forEach((x) => (x.expanded = r.value));
+      if (r.action === "expand") row.expanded = r.value;
+      if (r.action === "nested") row.nested = r.value;
+      if (r.action === "create") {
+        entries.push({
+          ...r,
+          id: entries.length + 100,
+          parent: r.parent ?? null,
+          uses: 0,
+        });
+        const parent = entries.find((x) => x.kind === k && x.id === r.parent);
+        if (parent) parent.expanded = 1;
+      }
+      if (r.action === "style" && k === "label") {
+        demo.labels[r.id - 1] = [r.id, r.name, r.color, 0];
+      } else if (["style", "rename", "move"].includes(r.action) && row)
+        Object.assign(row, r);
+      if (r.action === "delete" && row) entries.splice(entries.indexOf(row), 1);
+      if (r.action === "assign") {
+        let keys = [r.id];
+        if (k === "tag" && r.name)
+          keys = r.name
+            .split(",")
+            .filter((t: string) => t.trim())
+            .map((t: string) => {
+              const name = t.trim();
+              const existing = entries.find(
+                (x) =>
+                  x.kind === "tag" &&
+                  x.name.toLowerCase() === name.toLowerCase(),
+              );
+              if (existing) return existing.id;
+              const id = entries.length + 100;
+              entries.push({
+                kind: k,
+                id,
+                name,
+                uses: 0,
+                parent: null,
+                color: colors[5],
+              });
+              return id;
+            });
+        const snapshot = s.map((i: number) => [
+          i,
+          edited(i),
+          favorite(i),
+          ratings.get(i) ?? 4,
+        ]);
+        const redo = () => {
+          for (const i of s) {
+            if (k === "favorite") {
+              const on = r.value === 2 ? !favorite(i) : !!r.value;
+              counts.favorites += Number(on) - Number(favorite(i));
+              changed.set(i, on);
+            } else if (k === "rating") ratings.set(i, r.value);
+            else {
+              const entry = { ...edited(i) };
+              if (k === "collection" || k === "tag") {
+                entry[k] = r.remove
+                  ? entry[k].filter((x: number) => !keys.includes(x))
+                  : [...new Set([...entry[k], ...keys])];
+              } else entry[k] = r.value;
+              meta.set(i, entry);
+            }
+          }
+        };
+        const undo = () => {
+          for (const [i, m, f, v] of snapshot) {
+            meta.set(i, m);
+            changed.set(i, f);
+            ratings.set(i, v);
+          }
+          future.push(() => {
+            redo();
+            past.push(undo);
+          });
+        };
+        redo();
+        past.push(undo);
+        if (past.length > 40) past.shift();
+        future.length = 0;
+      }
+      if (r.action === "undo") past.pop()?.();
+      if (r.action === "redo") future.pop()?.();
+      return {
+        ...current,
+        undo: !!past.length,
+        redo: !!future.length,
+        revision: 1,
+      };
     }
     if (cmd === "page") {
       const matches = (index: number) =>
@@ -151,6 +348,8 @@ export function preview({
           bytes: 3265000 + k,
           preview: k % 16,
           favorite: favorite(k),
+          stars: ratings.get(k) ?? 4,
+          label: edited(k).label,
         });
       }
       return { total: length, items, groups, revision: 1 };

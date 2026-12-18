@@ -64,6 +64,7 @@ pub fn create(parent: &Path, name: &str) -> Result<Library> {
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(include_str!("../migrations/002.sql"))?;
     tx.execute_batch(include_str!("../migrations/003.sql"))?;
+    migrate_org(&tx)?;
     tx.execute("INSERT INTO libraries VALUES(1,?1,unixepoch())", [name])?;
     tx.commit()?;
     let file = fs::File::create_new(root.join("library.json"))?;
@@ -119,12 +120,15 @@ pub fn open(root: &Path) -> Result<Library> {
     let lock = lock_library(root)?;
     let mut db = writer(root)?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version < 3 {
+    if version < 4 {
         let tx = db.transaction()?;
         if version == 1 {
             tx.execute_batch(include_str!("../migrations/002.sql"))?;
         }
-        tx.execute_batch(include_str!("../migrations/003.sql"))?;
+        if version < 3 {
+            tx.execute_batch(include_str!("../migrations/003.sql"))?;
+        }
+        migrate_org(&tx)?;
         tx.commit()?;
     }
     crate::storage::recover(root, &db)?;
@@ -156,9 +160,55 @@ pub fn writer(root: &Path) -> Result<Connection> {
     let id: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(
-        id == 1145130289 && matches!(version, 1..=3),
+        id == 1145130289 && matches!(version, 1..=4),
         "Unsupported catalog"
     );
     configure(&db)?;
     Ok(db)
+}
+
+pub fn clean_name(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+// Callers populate a temporary set of affected asset IDs. Match FTS rows
+// through positions (archived rows are keyed directly by asset).
+pub fn sync_tags(db: &Connection) -> Result<()> {
+    for (table, keys) in [("search","SELECT p.pos+1 FROM affected x CROSS JOIN positions p ON p.asset=x.id AND p.ordering='added'"),("archived","SELECT id FROM affected")] {
+        db.execute_batch(&format!("UPDATE {table} SET tags=(SELECT group_concat(t.name,' ') FROM asset_tags at JOIN tags t ON at.tag=t.id WHERE at.asset={table}.asset) WHERE rowid IN ({keys});"))?;
+    }
+    db.execute("DELETE FROM affected", [])?;
+    Ok(())
+}
+fn migrate_org(db: &Connection) -> Result<()> {
+    db.execute_batch(include_str!("../migrations/004.sql"))?;
+    db.execute_batch("CREATE TEMP TABLE affected(id INTEGER PRIMARY KEY);")?;
+    // Keyset iteration keeps upgrades bounded, including legacy case variants.
+    let mut cursor = None::<i64>;
+    loop {
+        let batch=db.prepare("SELECT id,name FROM tags WHERE id>coalesce(?,-9223372036854775808) ORDER BY id LIMIT 512")?
+            .query_map([cursor],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        if batch.is_empty() {
+            break;
+        }
+        for (id, name) in batch {
+            cursor = Some(id);
+            let key = clean_name(&name).to_lowercase();
+            if db.execute(
+                "UPDATE OR IGNORE tags SET normalized=? WHERE id=?",
+                rusqlite::params![key, id],
+            )? == 0
+            {
+                db.execute(
+                    "INSERT OR IGNORE INTO affected SELECT asset FROM asset_tags WHERE tag=?",
+                    [id],
+                )?;
+                db.execute("INSERT OR IGNORE INTO asset_tags SELECT asset,(SELECT id FROM tags WHERE normalized=?) FROM asset_tags WHERE tag=?",rusqlite::params![key,id])?;
+                db.execute("DELETE FROM tags WHERE id=?", [id])?;
+            }
+        }
+    }
+    sync_tags(db)?;
+    db.execute_batch("DROP TABLE affected;")?;
+    Ok(())
 }

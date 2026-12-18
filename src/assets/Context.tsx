@@ -181,6 +181,7 @@ export function Context({
             </>
           )}
           <hr />
+          {!a.trashed && row(Layers3, "Organize selection…", "info")}
           {a.trashed ? (
             <>
               {row(Undo2, "Restore from Trash", "restore")}

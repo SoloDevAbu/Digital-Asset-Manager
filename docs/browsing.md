@@ -1,5 +1,7 @@
 # Browsing a local catalog
 
+[Phase 4](organization.md) reuses these selection and layout contracts. Schema 4 adds indexed organization relationships, a selection summary and bounded history.
+
 ## Design decisions
 
 Phase 2 already had a fast indexed grid, a second path for very tall lists, bounded page and thumbnail caches, session isolation and import snapshots. Extending those two paths independently risked different navigation, hit testing and scroll behavior. The old selection also coupled workspace updates to individual clicks and needed an ID per selected item. Keep one viewport, one selection store per library and one Rust ordering per query. Keep asset rows out of workspace state.
