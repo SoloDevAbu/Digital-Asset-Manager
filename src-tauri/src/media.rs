@@ -3,7 +3,7 @@ use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageDecoder, ImageFormat, 
 use resvg::{tiny_skia, usvg};
 use std::{
     fs,
-    io::{BufReader, Cursor, Read},
+    io::{BufRead, BufReader, Cursor, Seek},
     path::Path,
 };
 
@@ -50,8 +50,11 @@ fn svg(path: &Path) -> Result<usvg::Tree> {
 }
 
 fn decoder(path: &Path) -> Result<impl ImageDecoder> {
-    let mut reader =
-        ImageReader::new(BufReader::new(fs::File::open(path)?)).with_guessed_format()?;
+    decoder_from(BufReader::new(fs::File::open(path)?))
+}
+
+fn decoder_from<'a>(input: impl BufRead + Seek + 'a) -> Result<impl ImageDecoder + 'a> {
+    let mut reader = ImageReader::new(input).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(32768);
     limits.max_image_height = Some(32768);
@@ -60,11 +63,11 @@ fn decoder(path: &Path) -> Result<impl ImageDecoder> {
     Ok(reader.into_decoder()?)
 }
 
-pub fn inspect(path: &Path, ext: &str) -> Result<Media> {
-    let mut buf = [0u8; 4096];
-    let len = fs::File::open(path)?.read(&mut buf)?;
-    let b = &buf[..len];
-    ensure!(len > 3, "Empty or incomplete file");
+// Use the bytes read for hashing. Large rasters may need data past the first
+// chunk, e.g. a TIFF directory near EOF. Keep the same decoder limits there.
+pub fn inspect(path: &Path, ext: &str, first: &[u8], size: u64) -> Result<Media> {
+    let b = &first[..first.len().min(4096)];
+    ensure!(b.len() > 3, "Empty or incomplete file");
     let has = |s: &[u8]| b.windows(s.len()).any(|w| w == s);
     let starts = |s: &[u8]| b.starts_with(s);
     let iso = b.get(4..8) == Some(b"ftyp");
@@ -84,22 +87,27 @@ pub fn inspect(path: &Path, ext: &str) -> Result<Media> {
             image::guess_format(b)? == format,
             "Image does not match extension"
         );
-        if path.metadata()?.len() > 128 << 20 {
-            result.mime = format.to_mime_type();
+        result.mime = format.to_mime_type();
+        if size > 128 << 20 {
             return Ok(result);
         }
-        let mut reader = decoder(path)?;
-        let (mut w, mut h) = reader.dimensions();
-        ensure!(w > 0 && h > 0, "Invalid dimensions");
-        if reader.orientation().is_ok_and(|o| o.to_exif() >= 5) {
-            std::mem::swap(&mut w, &mut h);
-        }
-        result.width = w;
-        result.height = h;
-        result.mime = format.to_mime_type();
-        result.preview = reader.total_bytes() <= 96 << 20
-            && u64::from(w) * u64::from(h) <= 25_000_000
-            && path.metadata()?.len() <= 128 << 20;
+        let dimensions = |reader: &mut dyn ImageDecoder| -> Result<(u32, u32, bool)> {
+            let (mut w, mut h) = reader.dimensions();
+            ensure!(w > 0 && h > 0, "Invalid dimensions");
+            if reader.orientation().is_ok_and(|o| o.to_exif() >= 5) {
+                std::mem::swap(&mut w, &mut h);
+            }
+            Ok((
+                w,
+                h,
+                reader.total_bytes() <= 96 << 20 && u64::from(w) * u64::from(h) <= 25_000_000,
+            ))
+        };
+        (result.width, result.height, result.preview) = if size == first.len() as u64 {
+            dimensions(&mut decoder_from(Cursor::new(first))?)?
+        } else {
+            dimensions(&mut decoder(path)?)?
+        };
         return Ok(result);
     }
     result.mime = match ext {
@@ -182,7 +190,12 @@ pub fn render(path: &Path, edge: u32) -> Result<Vec<u8>> {
         let orient = dec
             .orientation()
             .unwrap_or(image::metadata::Orientation::NoTransforms);
-        let mut img = DynamicImage::from_decoder(dec)?.thumbnail(edge, edge);
+        let decoded = DynamicImage::from_decoder(dec)?;
+        let mut img = if w <= edge && h <= edge {
+            decoded
+        } else {
+            decoded.thumbnail(edge, edge)
+        };
         img.apply_orientation(orient);
         img
     };

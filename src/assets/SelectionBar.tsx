@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Heart,
+  HeartOff,
   Trash2,
   Undo2,
   FolderOpen,
@@ -15,11 +16,13 @@ import type { Selection } from "../library/types";
 
 export function SelectionBar({
   selected,
+  amount = selected.size,
   trash,
   trashCount,
   clear,
   act,
 }: {
+  amount?: number;
   selected: Map<number, Selection>;
   trash: boolean;
   trashCount: number;
@@ -30,9 +33,10 @@ export function SelectionBar({
   const [pending, wait] = useState(false);
   const items = [...selected.values()];
   const first = items.at(-1)?.asset;
-  const allStars = items.every((x) => x.asset.favorite);
+  const allStars =
+    amount === items.length && items.every((x) => x.asset.favorite);
   const trashed = trash || first?.trashed;
-  if (!items.length && !(trash && trashCount)) return null;
+  if (!amount && !(trash && trashCount)) return null;
   const execute = async (name: string, confirmed = false) => {
     if (pending) return;
     wait(true);
@@ -45,10 +49,10 @@ export function SelectionBar({
   };
   return (
     <div className="selection-bar" role="toolbar" aria-label="Asset actions">
-      {first && (
+      {amount > 0 && (
         <>
-          <b>{items.length} selected</b>
-          {items.length === 1 && (
+          <b>{amount.toLocaleString("en-US")} selected</b>
+          {amount === 1 && first && (
             <>
               <Icon
                 label="Open original"
@@ -80,6 +84,13 @@ export function SelectionBar({
                 aria-pressed={allStars}
                 onClick={() => execute(allStars ? "unfavorite" : "favorite")}
               />
+              {amount > 1 && (
+                <Icon
+                  label="Remove favorites"
+                  icon={HeartOff}
+                  onClick={() => execute("unfavorite")}
+                />
+              )}
               <Icon
                 label="Move to Trash"
                 icon={Trash2}
@@ -119,10 +130,9 @@ export function SelectionBar({
         >
           <div className="purge">
             <p>
-              Permanently delete{" "}
-              {confirm === "empty" ? trashCount : items.length} managed copies
-              and their records? This cannot be undone. The original source
-              files stay in place.
+              Permanently delete {confirm === "empty" ? trashCount : amount}{" "}
+              managed copies and their records? This cannot be undone. The
+              original source files stay in place.
             </p>
             <div>
               <button disabled={pending} onClick={() => set("")}>

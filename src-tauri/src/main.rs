@@ -164,18 +164,29 @@ async fn page(
     if state.session.load(SeqCst) != session {
         return Err("Library changed".into());
     }
-    if let Some(control) = state.task.lock().unwrap().as_ref() {
-        control.browsing.store(80, SeqCst);
-    }
+    let foreground = state
+        .task
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(import::Control::foreground);
     state.latest.fetch_max(request, SeqCst);
     job(&state, move |s| {
+        let _reading = foreground;
         s.with(session, |lib| {
             let latest = s.latest.clone();
             ensure!(latest.load(SeqCst) == request, "Cancelled");
             lib.db
                 .progress_handler(1000, Some(move || latest.load(SeqCst) != request));
-            let result = lib.page_at(query, start, limit, snapshot);
+            // Counts, positions and metadata must share one WAL snapshot.
+            let result = (|| {
+                lib.db.execute_batch("BEGIN DEFERRED")?;
+                lib.page_at(query, start, limit, snapshot)
+            })();
             lib.db.progress_handler(0, None::<fn() -> bool>);
+            if !lib.db.is_autocommit() {
+                lib.db.execute_batch("ROLLBACK")?;
+            }
             result
         })
     })
@@ -216,7 +227,7 @@ async fn thumbnail(
                 lib.root.clone(),
                 thumbnails::previous(&lib.db, key, edge)?,
                 if key < 0 {
-                    Some(storage::managed(
+                    Some(storage::managed_info(
                         &lib.root,
                         &lib.db,
                         key.checked_neg().context("Unknown key")?,
@@ -226,31 +237,48 @@ async fn thumbnail(
                 },
             ))
         })?;
-        let (data, version, changed) = if let Some(path) = src {
-            thumbnails::load_file(&root, key, edge, previous, &path)?
-        } else {
-            thumbnails::load(&root, key, edge, previous)?
+        let store = |edge, version: &str, data: &[u8], changed| {
+            s.with(session, |lib| {
+                if key < 0 {
+                    ensure!(
+                        lib.db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM managed WHERE asset=?)",
+                            [-key],
+                            |r| r.get::<_, bool>(0)
+                        )?,
+                        "Asset removed"
+                    );
+                }
+                lib.store_thumb(
+                    key,
+                    edge,
+                    version,
+                    data,
+                    changed,
+                    limit.clamp(16, 4096) * 1048576,
+                )
+            })
         };
-        s.with(session, |lib| {
-            if key < 0 {
-                ensure!(
-                    lib.db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM managed WHERE asset=?)",
-                        [-key],
-                        |r| r.get::<_, bool>(0)
-                    )?,
-                    "Asset removed"
-                );
+        let (data, version, changed) = match src {
+            Some((path, side))
+                if side > 512
+                    && edge < 512
+                    && !path.extension().is_some_and(|ext| ext == "svg") =>
+            {
+                thumbnails::from_preview(
+                    &root,
+                    key,
+                    edge,
+                    previous,
+                    &path,
+                    || s.with(session, |lib| thumbnails::previous(&lib.db, key, 512)),
+                    |stamp, bytes| store(512, stamp, bytes, true),
+                )?
             }
-            lib.store_thumb(
-                key,
-                edge,
-                &version,
-                &data,
-                changed,
-                limit.clamp(16, 4096) * 1048576,
-            )
-        })?;
+            Some((path, _)) => thumbnails::load_file(&root, key, edge, previous, &path)?,
+            None => thumbnails::load(&root, key, edge, previous)?,
+        };
+        store(edge, &version, &data, changed)?;
         Ok(tauri::ipc::Response::new(data))
     })
     .await
@@ -271,6 +299,11 @@ async fn trim_cache(state: tauri::State<'_, Shared>, session: u64, limit: i64) -
 #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
 #[tauri::command]
 fn finish_smoke(app: AppHandle, report: String) {
+    if report.starts_with("MARK ERROR ") {
+        println!("{report}");
+        app.exit(1);
+        return;
+    }
     if report.starts_with("MARK ") {
         println!("{report}");
         return;
@@ -294,11 +327,30 @@ fn main() {
             if std::env::var_os("DAM_TEST_SOURCE").is_some() {
                 window.eval("window.__importBench=true").unwrap();
             }
+            #[cfg(feature = "bench-ui")]
+            if std::env::var_os("DAM_BROWSE_BENCH").is_some() {
+                window.eval("window.__browseBench=true").unwrap();
+            }
+            #[cfg(feature = "bench-ui")]
+            if std::env::var_os("DAM_CAPTURE").is_some() {
+                window.eval("window.__capture=true").unwrap();
+            }
             window
                 .eval(include_str!("../../scripts/webview.js"))
                 .expect("Start native checks");
         }
     });
+    let context = tauri::generate_context!();
+    // Benchmarks must start clean even if a previous run finished in Gallery.
+    // Never write test view choices into the installed app's preference store.
+    #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
+    let context = {
+        let mut isolated = context;
+        for window in &mut isolated.config_mut().app.windows {
+            window.incognito = true;
+        }
+        isolated
+    };
     builder
         .invoke_handler(tauri::generate_handler![
             library_action,
@@ -314,6 +366,6 @@ fn main() {
             #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
             finish_smoke
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Run desktop");
 }

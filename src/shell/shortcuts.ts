@@ -2,7 +2,12 @@ export const modifier = /Mac|iPhone|iPad/.test(navigator.platform)
   ? "⌘"
   : "Ctrl";
 export const shortcuts: Record<string, string> = {
-  Search: modifier + " K",
+  Search: modifier + " F / K",
+  "Switch views": modifier + " 1–4",
+  "Select all": modifier + " A",
+  "Extend selection": "Shift + arrows",
+  "First / last": "Home / End",
+  "Move to Trash": modifier === "⌘" ? "⌘ Delete" : "Delete",
   Settings: modifier + " ,",
   "Toggle sidebar": modifier + " B",
   "Toggle inspector": modifier + " I",
@@ -21,6 +26,7 @@ export function shortcut(e: KeyboardEvent) {
   return (
     {
       k: "search",
+      f: "search",
       ",": "settings",
       b: "sidebar",
       i: "inspector",

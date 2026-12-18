@@ -28,7 +28,23 @@ pub fn load_file(
     previous: Option<String>,
     src: &Path,
 ) -> Result<(Vec<u8>, String, bool)> {
-    ensure!(matches!(edge, 128 | 160 | 256 | 320 | 512), "Unknown tier");
+    load_or_render(root, key, edge, previous, src, || {
+        crate::media::render(src, edge)
+    })
+}
+
+fn load_or_render(
+    root: &Path,
+    key: i64,
+    edge: u32,
+    previous: Option<String>,
+    src: &Path,
+    render: impl FnOnce() -> Result<Vec<u8>>,
+) -> Result<(Vec<u8>, String, bool)> {
+    ensure!(
+        matches!(edge, 128 | 160 | 256 | 320 | 512 | 1440),
+        "Unknown tier"
+    );
     let dest = cache_file(root, key, edge);
     for p in [
         src,
@@ -50,7 +66,7 @@ pub fn load_file(
     );
     if previous.as_ref() == Some(&version)
         && dest.is_file()
-        && dest.metadata()?.len() <= 2 * 1024 * 1024
+        && dest.metadata()?.len() <= if edge > 512 { 10 << 20 } else { 2 << 20 }
     {
         let data = fs::read(dest)?;
         if (data.starts_with(&[255, 216]) && data.ends_with(&[255, 217]))
@@ -59,8 +75,52 @@ pub fn load_file(
             return Ok((data, version, false));
         }
     }
-    let data = crate::media::render(src, edge)?;
+    let data = render()?;
     Ok((data, version, true))
+}
+
+// Large managed rasters share the inspector tier across List, Grid and
+// Masonry. The 512 px source lives under the same disk budget as every tier.
+// A hit on the small tier bypasses even the lookup of the larger one.
+pub fn from_preview(
+    root: &Path,
+    key: i64,
+    edge: u32,
+    version: Option<String>,
+    src: &Path,
+    lookup: impl FnOnce() -> Result<Option<String>>,
+    persist: impl FnOnce(&str, &[u8]) -> Result<()>,
+) -> Result<(Vec<u8>, String, bool)> {
+    load_or_render(root, key, edge, version, src, || {
+        let (data, stamp, changed) = load_file(root, key, 512, lookup()?, src)?;
+        let preview = match decode_preview(&data) {
+            Ok(preview) => {
+                if changed {
+                    persist(&stamp, &data)?;
+                }
+                preview
+            }
+            // A truncated file may still contain both magic bytes and a trailer.
+            Err(_) if !changed => {
+                let fresh = crate::media::render(src, 512)?;
+                let preview = decode_preview(&fresh)?;
+                persist(&stamp, &fresh)?;
+                preview
+            }
+            Err(err) => return Err(err),
+        };
+        crate::media::encode(&preview.thumbnail(edge, edge))
+    })
+}
+
+fn decode_preview(data: &[u8]) -> Result<image::DynamicImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(512);
+    limits.max_image_height = Some(512);
+    limits.max_alloc = Some(8 << 20);
+    reader.limits(limits);
+    Ok(reader.decode()?)
 }
 
 pub fn previous(db: &Connection, key: i64, edge: u32) -> Result<Option<String>> {
@@ -149,7 +209,7 @@ impl Library {
 
 pub fn forget(root: &Path, db: &Connection, id: i64) -> Result<()> {
     crate::storage::folder(&root.join("thumbnails"))?;
-    for edge in [128, 256, 512] {
+    for edge in [128, 256, 512, 1440] {
         if previous(db, -id, edge)?.is_some() {
             let p = cache_file(root, -id, edge);
             if !crate::storage::linked(&p) && p.is_file() {

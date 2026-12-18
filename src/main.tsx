@@ -11,3 +11,4 @@ async function start() {
   createRoot(document.getElementById("root")!).render(<App />);
 }
 void start();
+import "./assets/browse.css";

@@ -111,6 +111,26 @@ export function preview({
       const length =
         Math.floor(available / 80) * cycle.length +
         cycle.filter((i) => i < available % 80).length;
+      if (
+        (query.direction === "desc" && query.order !== "added") ||
+        (query.direction === "asc" && query.order === "added")
+      )
+        cycle.reverse();
+      const groups: [string, number][] = [];
+      if (query.group && length) {
+        const names =
+          query.group === "format"
+            ? demo.formats
+            : query.group === "bytes"
+              ? ["1 Under 1 MB", "2 1–10 MB"]
+              : ["2025-05", "2025-04"];
+        for (const [i, s] of names.entries())
+          groups.push([
+            s,
+            Math.floor(((i + 1) * length) / names.length) -
+              Math.floor((i * length) / names.length),
+          ]);
+      }
       const items = [];
       for (let i = start; i < Math.min(start + limit, length); i++) {
         let k = Math.floor(i / cycle.length) * 80 + cycle[i % cycle.length];
@@ -122,13 +142,18 @@ export function preview({
           name: titles[k % 16] + "." + formats[k % 5].toLowerCase(),
           format: formats[k % 5],
           width: edge,
-          height: edge,
+          height:
+            query.scope === "all"
+              ? Math.round(edge * [1, 1.32, 0.75, 1.18, 0.84][k % 5])
+              : edge,
+          added: 1747403200 - k * 60,
+          modified: 1747303200 - k * 120,
           bytes: 3265000 + k,
           preview: k % 16,
           favorite: favorite(k),
         });
       }
-      return { total: length, items };
+      return { total: length, items, groups, revision: 1 };
     }
     if (cmd === "thumbnail") {
       if (!photos)

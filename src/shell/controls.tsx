@@ -109,6 +109,8 @@ export function Handle({
   change: Change;
 }) {
   const origin = useRef(0);
+  const frame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const min = side === "left" ? 184 : 232,
     max = side === "left" ? 320 : 400;
   const adjust = (v: number) =>
@@ -129,8 +131,11 @@ export function Handle({
         e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId))
-          adjust(origin.current + sign * e.clientX);
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          cancelAnimationFrame(frame.current);
+          const next = origin.current + sign * e.clientX;
+          frame.current = requestAnimationFrame(() => adjust(next));
+        }
       }}
       onKeyDown={(e) => {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {

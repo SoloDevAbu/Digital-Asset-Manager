@@ -1,5 +1,5 @@
 use crate::library::Library;
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
 use rusqlite::{params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -21,6 +21,10 @@ pub struct Info {
 pub struct Query {
     pub scope: String,
     pub order: String,
+    #[serde(default)]
+    pub direction: String,
+    #[serde(default)]
+    pub group: String,
     pub text: String,
     pub format: String,
 }
@@ -32,12 +36,17 @@ pub struct Asset {
     pub width: i64,
     pub height: i64,
     pub bytes: i64,
+    pub added: i64,
+    pub modified: i64,
     pub preview: Option<i64>,
     pub favorite: bool,
     pub trashed: bool,
 }
 #[derive(Serialize)]
 pub struct Page {
+    pub revision: i64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<(String, usize)>,
     pub total: usize,
     pub items: Vec<Asset>,
 }
@@ -61,9 +70,51 @@ pub const RANGE: &str =
 pub const SEARCH: &str =
     "SELECT rowid-1 FROM search WHERE search MATCH ? AND rowid<=? ORDER BY rowid";
 
+pub struct View {
+    query: Query,
+    ids: Vec<i64>,
+    groups: Vec<(String, usize)>,
+}
 impl Query {
+    fn standard(&self) -> bool {
+        self.group.is_empty()
+            && (self.direction.is_empty()
+                || (self.order == "added" && self.direction == "desc")
+                || (self.order == "name" && self.direction == "asc"))
+    }
+    fn sort(&self) -> Result<String> {
+        let col = match self.order.as_str() {
+            "name" => "name COLLATE NOCASE",
+            "added" => "added",
+            "modified" => "modified",
+            "bytes" => "bytes",
+            "width" => "width",
+            "height" => "height",
+            "format" => "format",
+            "ratio" => "(1.0*width/nullif(height,0))",
+            "favorite" => "EXISTS(SELECT 1 FROM favorites WHERE asset=assets.id)",
+            _ => bail!("Unknown sort column"),
+        };
+        let dir = match self.direction.as_str() {
+            "" if self.order == "added" => "DESC",
+            "" | "asc" => "ASC",
+            "desc" => "DESC",
+            _ => bail!("Invalid sort direction"),
+        };
+        Ok(format!("{col} {dir}, id {dir}"))
+    }
+    fn group_by(&self) -> Result<&'static str> {
+        Ok(match self.group.as_str(){
+            ""=>"NULL","format"=>"format",
+            "added"=>"CASE WHEN added>0 THEN coalesce(strftime('%Y-%m',added,'unixepoch'),'Unknown') ELSE 'Unknown' END",
+            "modified"=>"CASE WHEN modified>0 THEN coalesce(strftime('%Y-%m',modified,'unixepoch'),'Unknown') ELSE 'Unknown' END",
+            "bytes"=>"CASE WHEN bytes<1048576 THEN '1 Under 1 MB' WHEN bytes<10485760 THEN '2 1–10 MB' WHEN bytes<104857600 THEN '3 10–100 MB' ELSE '4 100 MB and over' END",
+            _=>bail!("Unknown grouping")
+        })
+    }
     fn ranked(&self) -> bool {
-        self.scope == "all"
+        self.standard()
+            && self.scope == "all"
             && self.order == "added"
             && self.format.is_empty()
             && !self.text.is_empty()
@@ -116,15 +167,21 @@ impl Library {
         })
     }
 
-    fn matching(&self, q: &Query) -> Result<Vec<i64>> {
+    fn matching(&self, q: &Query) -> Result<View> {
+        let mut view = View {
+            query: q.clone(),
+            ids: vec![],
+            groups: vec![],
+        };
         let mut args = vec![];
         if let Some(id) = q.scope.strip_prefix("asset:") {
             let id = id.parse::<i64>()?;
-            return Ok(self
+            view.ids = self
                 .db
                 .prepare("SELECT id FROM assets WHERE id=?")?
                 .query_map([id], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?);
+                .collect::<rusqlite::Result<_>>()?;
+            return Ok(view);
         }
         let mut conditions = vec![if q.scope == "trash" {
             "trashed=1"
@@ -169,7 +226,8 @@ impl Library {
                     .take(1000001)
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 ensure!(result.len() <= 1000000, "Narrow the search");
-                return Ok(result);
+                view.ids = result;
+                return Ok(view);
             }
             conditions.push(if q.scope == "trash" {
                 "id IN (SELECT asset FROM archived WHERE archived MATCH ?)"
@@ -178,25 +236,77 @@ impl Library {
             });
             args.push(terms.join(" AND "));
         }
-        let ordering = if q.order == "name" {
-            "name COLLATE NOCASE,id"
+        let ordering = q.sort()?;
+        // Keep the index scan ordered. A second SQL sort of a large result
+        // for coarse buckets is much more expensive than a stable partition.
+        let sizes = q.group == "bytes" && matches!(q.order.as_str(), "name" | "bytes");
+        let dates = q.group == q.order && matches!(q.group.as_str(), "added" | "modified");
+        let key = if sizes {
+            "bytes"
+        } else if dates {
+            q.order.as_str()
         } else {
-            "added DESC,id DESC"
+            q.group_by()?
         };
-        let sql = format!(
-            "SELECT id FROM assets WHERE {} ORDER BY {ordering} LIMIT 1000001",
-            conditions.join(" AND ")
-        );
-        let ids = self
-            .db
-            .prepare_cached(&sql)?
-            .query_map(params_from_iter(args), |r| r.get(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        ensure!(
-            ids.len() <= 1000000,
-            "Narrow the search to at most 1,000,000 matches"
-        );
-        Ok(ids)
+        let prefix = match q.group.as_str() {
+            _ if sizes || dates => "",
+            "" => "",
+            "added" | "modified" => "bucket DESC,",
+            _ => "bucket,",
+        };
+        let sql = format!("SELECT id,{key} AS bucket FROM assets WHERE {} ORDER BY {prefix} {ordering} LIMIT 1000001",conditions.join(" AND "));
+        let mut stmt = self.db.prepare_cached(&sql)?;
+        let mut rows = stmt.query(params_from_iter(args))?;
+        let mut parts: [Vec<i64>; 4] = Default::default();
+        let mut previous_day = None;
+        let mut month = String::new();
+        let mut n = 0;
+        while let Some(row) = rows.next()? {
+            n += 1;
+            ensure!(n <= 1_000_000, "Narrow the search to one million results");
+            if sizes {
+                let size = row.get::<_, i64>(1)?;
+                let index = [1 << 20, 10 << 20, 100 << 20].partition_point(|&b| size >= b);
+                parts[index].push(row.get(0)?);
+                continue;
+            }
+            view.ids.push(row.get(0)?);
+            if !q.group.is_empty() {
+                let label = if dates {
+                    let seconds = row.get::<_, i64>(1)?;
+                    let day = (seconds > 0, seconds / 86400);
+                    if previous_day != Some(day) {
+                        month=self.db.prepare_cached("SELECT CASE WHEN ?1>0 THEN coalesce(strftime('%Y-%m',?1,'unixepoch'),'Unknown') ELSE 'Unknown' END")?.query_row([seconds],|r|r.get(0))?;
+                        previous_day = Some(day);
+                    }
+                    month.as_str()
+                } else {
+                    row.get_ref(1)?.as_str()?
+                };
+                match view.groups.last_mut() {
+                    Some((prev, n)) if prev == label => *n += 1,
+                    _ => view.groups.push((label.into(), 1)),
+                }
+            }
+        }
+        if sizes {
+            view.ids.reserve(n);
+            for (label, ids) in [
+                "1 Under 1 MB",
+                "2 1–10 MB",
+                "3 10–100 MB",
+                "4 100 MB and over",
+            ]
+            .into_iter()
+            .zip(parts)
+            {
+                if !ids.is_empty() {
+                    view.groups.push((label.into(), ids.len()));
+                    view.ids.extend(ids);
+                }
+            }
+        }
+        Ok(view)
     }
 
     fn block(&self, key: &str, start: usize) -> Result<(i64, usize)> {
@@ -226,7 +336,10 @@ impl Library {
         snapshot: Option<usize>,
     ) -> Result<Page> {
         ensure!(limit <= 160 && start <= i64::MAX as usize, "Invalid range");
-        ensure!(matches!(q.order.as_str(), "added" | "name"), "Invalid sort");
+        let revision: i64 = self
+            .db
+            .query_row("SELECT revision FROM sequence", [], |r| r.get(0))?;
+        let mut groups = Vec::new();
         let ranked = q.ranked();
         let pristine_name = q.order != "name"
             || !self.db.query_row(
@@ -234,7 +347,9 @@ impl Library {
                 [],
                 |r| r.get::<_, bool>(0),
             )?;
-        let direct = pristine_name
+        let direct = q.standard()
+            && matches!(q.order.as_str(), "added" | "name")
+            && pristine_name
             && q.format.is_empty()
             && q.text.is_empty()
             && (q.scope == "all" || (q.scope == "untagged" && q.order == "added"));
@@ -265,18 +380,23 @@ impl Library {
             ids.truncate(limit);
             (total, ids)
         } else {
-            let revision = self
-                .db
-                .query_row("SELECT revision FROM sequence", [], |r| r.get::<_, i64>(0))?;
-            if self.revision != revision {
+            let pinned = snapshot.is_some_and(|len| {
+                self.view
+                    .as_ref()
+                    .is_some_and(|v| v.query == q && v.ids.len() == len)
+            });
+            if self.revision != revision && !pinned {
                 self.view = None;
                 self.revision = revision;
             }
-            if self.view.as_ref().map(|(key, _)| key) != Some(&q) {
-                let ids = self.matching(&q)?;
-                self.view = Some((q, ids));
+            if self.view.as_ref().map(|v| &v.query) != Some(&q) {
+                self.view = Some(self.matching(&q)?);
             }
-            let ids = &self.view.as_ref().unwrap().1;
+            let view = self.view.as_ref().unwrap();
+            if start == 0 {
+                groups = view.groups.clone();
+            }
+            let ids = &view.ids;
             (
                 ids.len(),
                 ids.get(start..)
@@ -293,7 +413,7 @@ impl Library {
             "CROSS JOIN assets a ON a.id=j.value"
         };
         let mut stmt = self.db.prepare_cached(&format!(
-            "SELECT a.id,a.name,a.format,a.width,a.height,a.bytes,a.preview,f.asset IS NOT NULL,a.trashed
+            "SELECT a.id,a.name,a.format,a.width,a.height,a.bytes,a.preview,f.asset IS NOT NULL,a.trashed,a.added,a.modified
  FROM json_each(?) j {join} LEFT JOIN favorites f ON f.asset=a.id ORDER BY j.key"
         ))?;
         let items = stmt
@@ -308,10 +428,17 @@ impl Library {
                     preview: r.get(6)?,
                     favorite: r.get(7)?,
                     trashed: r.get(8)?,
+                    added: r.get(9)?,
+                    modified: r.get(10)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        Ok(Page { total, items })
+        Ok(Page {
+            total,
+            items,
+            groups,
+            revision: if direct { revision } else { self.revision },
+        })
     }
     pub fn detail(&self, id: i64) -> Result<Detail> {
         let mut detail = self.db.prepare_cached(
@@ -340,6 +467,7 @@ impl Library {
     pub fn update(&mut self, id: i64, favorite: Option<bool>, stars: Option<u8>) -> Result<()> {
         let tx = self.db.transaction()?;
         if let Some(on) = favorite {
+            tx.execute("UPDATE sequence SET revision=revision+1", [])?;
             tx.execute(
                 if on {
                     "INSERT OR IGNORE INTO favorites VALUES(?)"
@@ -361,10 +489,110 @@ impl Library {
             && self
                 .view
                 .as_ref()
-                .is_some_and(|(query, _)| query.scope == "favorites")
+                .is_some_and(|v| v.query.scope == "favorites" || v.query.order == "favorite")
         {
             self.view = None;
         }
         Ok(())
+    }
+}
+
+// Half-open ranges in one immutable ordering. Never apply stale positions to
+// a different catalog revision or reconstruct a vanished filtered snapshot.
+#[derive(Deserialize)]
+pub struct RangeSelection {
+    pub query: Query,
+    pub revision: i64,
+    pub ranges: Vec<(usize, usize)>,
+    pub total: usize,
+}
+impl Library {
+    pub fn resolve(&self, selection: RangeSelection) -> Result<Vec<i64>> {
+        let RangeSelection {
+            query: q,
+            revision,
+            ranges,
+            total,
+        } = selection;
+        let current: i64 = self
+            .db
+            .query_row("SELECT revision FROM sequence", [], |r| r.get(0))?;
+        ensure!(
+            current == revision,
+            "Library changed. Select the assets again."
+        );
+        ensure!(
+            total <= 1_000_000 && !ranges.is_empty() && ranges.len() <= 16384,
+            "Invalid selection size"
+        );
+        let mut last = 0;
+        for &(start, end) in &ranges {
+            ensure!(
+                start >= last && end > start && end <= total,
+                "Invalid selection range"
+            );
+            last = end;
+        }
+        let mut result = Vec::new();
+        if let Some(view) = self
+            .view
+            .as_ref()
+            .filter(|v| v.query == q && self.revision == revision && v.ids.len() == total)
+        {
+            for (start, end) in ranges {
+                let slice = &view.ids[start..end];
+                if q.ranked() {
+                    let mut lookup = self.db.prepare_cached(
+                        "SELECT asset FROM positions WHERE ordering='added' AND pos=?",
+                    )?;
+                    for rank in slice {
+                        result.push(lookup.query_row([rank], |r| r.get(0))?);
+                    }
+                } else {
+                    result.extend_from_slice(slice);
+                }
+            }
+        } else {
+            ensure!(
+                q.standard()
+                    && q.text.is_empty()
+                    && q.format.is_empty()
+                    && (q.scope == "all" && matches!(q.order.as_str(), "added" | "name")
+                        || q.scope == "untagged" && q.order == "added"),
+                "Results changed. Select again."
+            );
+            let now: usize =
+                self.db
+                    .query_row("SELECT total FROM counts WHERE scope=?", [&q.scope], |r| {
+                        r.get(0)
+                    })?;
+            ensure!(now == total, "Refresh new arrivals and select again");
+            if q.order == "name" {
+                ensure!(
+                    !self.db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM preferences WHERE key='dynamic')",
+                        [],
+                        |r| r.get::<_, bool>(0)
+                    )?,
+                    "Result ordering changed. Select again"
+                );
+            }
+            let key = if q.scope == "all" { q.order } else { q.scope };
+            let mut stmt = self
+                .db
+                .prepare_cached("SELECT asset FROM positions WHERE ordering=? ORDER BY pos")?;
+            let mut rows = stmt.query([key])?;
+            let mut index = 0;
+            for (start, end) in ranges {
+                while index < end {
+                    let row = rows.next()?.context("Selection is no longer available")?;
+                    if index >= start {
+                        result.push(row.get(0)?);
+                    }
+                    index += 1;
+                }
+            }
+        }
+        Ok(result)
     }
 }

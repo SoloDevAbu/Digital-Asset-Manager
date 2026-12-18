@@ -1,6 +1,9 @@
 import { type RefObject } from "react";
 import {
-  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  Layers3,
+  Settings2 as PreferencesIcon,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -21,6 +24,9 @@ import { Icon, Menu } from "./controls";
 import { LibraryMenu, type Action } from "./Sidebar";
 import { type Library, type Query } from "../library/types";
 import { type Preferences, type Change } from "../library/preferences";
+import { modes, sorts, groups } from "../library/types";
+import { sizing } from "../library/preferences";
+import { SortOptions, GroupOptions, ViewOptions } from "./ViewOptions";
 import { modifier } from "./shortcuts";
 
 interface Props {
@@ -55,6 +61,7 @@ export function Toolbar({
   action,
   settings,
 }: Props) {
+  const { key, min, max, step } = sizing(prefs);
   return (
     <>
       <header>
@@ -92,7 +99,7 @@ export function Toolbar({
           {text ? (
             <Icon icon={X} label="Clear search" onClick={() => type("")} />
           ) : (
-            <kbd>{modifier} K</kbd>
+            <kbd>{modifier} F</kbd>
           )}
         </label>
         <Icon
@@ -125,10 +132,15 @@ export function Toolbar({
           </>
         )}
         <div className="modes">
-          <Icon label="Grid view" icon={LayoutGrid} aria-pressed />
-          <Icon label="Masonry view" icon={Columns3} disabled />
-          <Icon label="List view" icon={List} disabled />
-          <Icon label="Gallery view" icon={GalleryHorizontal} disabled />
+          {modes.map((mode, i) => (
+            <Icon
+              key={mode}
+              label={mode + " view"}
+              icon={[LayoutGrid, Columns3, List, GalleryHorizontal][i]}
+              aria-pressed={prefs.mode === mode}
+              onClick={() => change({ mode })}
+            />
+          ))}
         </div>
         <i className="divider" />
         <input
@@ -136,11 +148,11 @@ export function Toolbar({
           type="range"
           aria-label="Thumbnail size"
           title="Thumbnail size"
-          min={112}
-          max={320}
-          step={4}
-          value={prefs.zoom}
-          onChange={(e) => change({ zoom: +e.target.value })}
+          min={min}
+          max={max}
+          step={step}
+          value={prefs[key]}
+          onChange={(e) => change({ [key]: +e.target.value })}
         />
         <div className="spacer" />
         <Menu
@@ -148,7 +160,7 @@ export function Toolbar({
           trigger={
             <>
               <SlidersHorizontal />
-              {query.format || "Filter"}
+              <span>{query.format || "Filter"}</span>
             </>
           }
         >
@@ -174,26 +186,31 @@ export function Toolbar({
           label="Sort"
           trigger={
             <>
-              <ArrowUpDown />
-              {query.order === "added" ? "Date added" : "Name"}
+              {prefs.direction === "asc" ? <ArrowUp /> : <ArrowDown />}
+              <span>{sorts[prefs.order]}</span>
               <ChevronDown size={13} />
             </>
           }
         >
-          {(close) =>
-            (["added", "name"] as const).map((k) => (
-              <button
-                key={k}
-                onClick={() => {
-                  filter({ order: k });
-                  close();
-                }}
-              >
-                {k === "name" ? "Name A–Z" : "Newest first"}
-                {query.order === k && <Check />}
-              </button>
-            ))
+          {(close) => (
+            <SortOptions prefs={prefs} change={change} close={close} />
+          )}
+        </Menu>
+        <Menu
+          label="Group by"
+          trigger={
+            <>
+              <Layers3 />
+              {prefs.group && <span>{groups[prefs.group]}</span>}
+            </>
           }
+        >
+          {(close) => (
+            <GroupOptions prefs={prefs} change={change} close={close} />
+          )}
+        </Menu>
+        <Menu label="View preferences" trigger={<PreferencesIcon />}>
+          {() => <ViewOptions prefs={prefs} change={change} />}
         </Menu>
       </div>
     </>

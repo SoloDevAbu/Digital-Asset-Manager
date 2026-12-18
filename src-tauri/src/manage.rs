@@ -60,8 +60,8 @@ fn visibility(db: &Connection, id: i64, restore: bool) -> Result<()> {
 
 pub fn change(db: &mut Connection, ids: &[i64], action: &str) -> Result<()> {
     ensure!(
-        !ids.is_empty() && ids.len() <= 1000,
-        "Select up to 1,000 assets"
+        !ids.is_empty() && ids.len() <= 1_000_000,
+        "Select up to 1,000,000 assets"
     );
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for &id in ids {
@@ -89,8 +89,8 @@ pub fn change(db: &mut Connection, ids: &[i64], action: &str) -> Result<()> {
 
 pub fn purge(root: &Path, db: &mut Connection, ids: &[i64], empty: bool) -> Result<()> {
     ensure!(
-        empty || (!ids.is_empty() && ids.len() <= 1000),
-        "Select up to 1,000 trashed assets"
+        empty || (!ids.is_empty() && ids.len() <= 1_000_000),
+        "Select up to 1,000,000 trashed assets"
     );
     let mut chunks = ids.chunks(64);
     loop {

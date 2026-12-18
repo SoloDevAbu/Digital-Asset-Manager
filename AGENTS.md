@@ -1,6 +1,6 @@
 # Digital Asset Manager
 
-Phase 2 adds managed imports, thumbnails and Trash to portable local libraries, virtual browsing, metadata inspection and settings. Keep advanced organization tools, AI, editing, playback and moodboards for later phases. All runtime processing stays local. Preserve CSP, native session isolation and bounded caches. Never distribute fixture assets, smoke hooks or profiling code.
+Phase 3 includes four virtualized browsing modes, grouped sorting and range selection. Preserve managed imports, thumbnails, Trash, portable libraries, metadata and settings. See docs/browsing.md. Keep advanced organization tools, AI, editing, playback and moodboards for later phases. All runtime processing stays local. Preserve CSP, native session isolation and bounded caches. Never distribute fixture assets, smoke hooks or profiling code.
 
 Use the existing isolated Cloud checkout. Create a worktree only on explicit request. In Cloud run `source /workspace/.dam/activate` per Bash shell. Use Node 24, pnpm 11.25.0 and Rust 1.96.0. Keep lockfiles synchronized. Start a browser preview with `pnpm dev --host 0.0.0.0` on port 3000 or reuse an existing server. This preview uses simulated data. Exercise native libraries with the Rust tests and native smoke runner.
 

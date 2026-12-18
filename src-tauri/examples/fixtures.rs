@@ -205,6 +205,36 @@ fn benchmark(target: &Path, count: usize) -> Result<()> {
         )?;
         println!("{term} {} {:?}", result.total, now.elapsed());
     }
+    for (order, group) in [
+        ("bytes", ""),
+        ("modified", ""),
+        ("ratio", ""),
+        ("added", "format"),
+        ("name", "bytes"),
+        ("added", "added"),
+        ("modified", "modified"),
+    ] {
+        let now = Instant::now();
+        let query = Query {
+            order: order.into(),
+            group: group.into(),
+            direction: "desc".into(),
+            ..all.clone()
+        };
+        let first = lib.page(query.clone(), 0, 80)?;
+        let elapsed = now.elapsed();
+        let now = Instant::now();
+        let last = lib.page(query, first.total - 80, 80)?;
+        println!(
+            "sort {order}, group {group:?}, groups {} initial {elapsed:?} cached {:?}",
+            first.groups.len(),
+            now.elapsed()
+        );
+        assert_eq!(last.items.len(), 80);
+        if !group.is_empty() {
+            assert_eq!(first.groups.iter().map(|g| g.1).sum::<usize>(), first.total);
+        }
+    }
     Ok(())
 }
 
@@ -247,6 +277,29 @@ fn large_library_ranges_and_fts_match_their_assets() -> Result<()> {
         ..all.clone()
     };
     assert!(db.page(folder, 0, 80)?.total > 0);
+    let selection = catalog::RangeSelection {
+        query: all.clone(),
+        total: n,
+        revision: 0,
+        ranges: vec![(0, 6), (7, n)],
+    };
+    let selected = db.resolve(selection)?;
+    assert_eq!(selected.len(), n - 1);
+    assert_eq!(selected[6], 8);
+    let grouped = Query {
+        group: "format".into(),
+        order: "bytes".into(),
+        direction: "desc".into(),
+        ..all.clone()
+    };
+    let first = db.page(grouped.clone(), 0, 80)?;
+    assert!(first
+        .items
+        .windows(2)
+        .all(|w| w[0].format == w[1].format && w[0].bytes >= w[1].bytes));
+    assert_eq!(first.groups.iter().map(|g| g.1).sum::<usize>(), n);
+    let last = db.page(grouped, n - 1, 80)?;
+    assert_eq!(last.items[0].format, first.groups.last().unwrap().0);
     let plan: String = db.db.query_row(
         &format!("EXPLAIN QUERY PLAN {}", catalog::RANGE),
         params!["added", 80000, 80],

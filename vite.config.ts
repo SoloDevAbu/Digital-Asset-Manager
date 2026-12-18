@@ -9,7 +9,7 @@ export default defineConfig({
   server: { host: "127.0.0.1", port: 3000, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
   test: {
     environment: "jsdom",
-    include: ["src/**/*.test.tsx"],
+    include: ["src/**/*.test.{ts,tsx}"],
     reporters: ["default", ["junit", { outputFile: "reports/unit.xml" }]],
   },
 });

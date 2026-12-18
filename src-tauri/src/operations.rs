@@ -87,21 +87,14 @@ pub async fn start_import(
             {
                 refreshed = std::time::Instant::now();
                 count = report.imported;
-                s.with(session, |lib| {
-                    lib.view = None;
-                    lib.info(session)
-                })
-                .ok()
+                s.with(session, |lib| lib.info(session)).ok()
             } else {
                 None
             };
             let _ = progress.send(serde_json::json!([report, info]));
         })?;
         *s.retry.lock().unwrap() = report.retry.take();
-        let info = s.with(session, |lib| {
-            lib.view = None;
-            lib.info(session)
-        })?;
+        let info = s.with(session, |lib| lib.info(session))?;
         Ok(Some((report, info)))
     })
     .await
@@ -129,14 +122,47 @@ pub async fn manage_assets(
     action: String,
     ids: Vec<i64>,
     confirm: Option<bool>,
+    selection: Option<crate::catalog::RangeSelection>,
 ) -> Reply<Info> {
     job(&state, move |s| {
+        ensure!(ids.len() <= 1000, "Use ranges for large selections");
+        let lease = if selection.is_some() || matches!(action.as_str(), "empty" | "delete") {
+            Some(reserve(s, session, Arc::default())?)
+        } else {
+            None
+        };
+        let ids = match selection {
+            Some(spec) => s.with(session, |lib| lib.resolve(spec))?,
+            None => ids,
+        };
         match action.as_str() {
             "empty" | "delete" => {
                 ensure!(confirm == Some(true), "Confirm permanent deletion");
-                let (root, _lease) = reserve(s, session, Arc::default())?;
+                let root = &lease.as_ref().unwrap().0;
                 let mut db = library::writer(&root)?;
                 manage::purge(&root, &mut db, &ids, action == "empty")?;
+            }
+            "paths" => {
+                let paths = s.with(session, |lib| {
+                    let mut text = String::new();
+                    for id in &ids {
+                        let path = storage::managed(&lib.root, &lib.db, *id)?;
+                        if !text.is_empty() {
+                            text.push_str(if cfg!(windows) { "\r\n" } else { "\n" });
+                        }
+                        text.push_str(&path.to_string_lossy());
+                        ensure!(
+                            text.len() <= 32 << 20,
+                            "Select fewer paths for the clipboard"
+                        );
+                    }
+                    Ok(text)
+                })?;
+                let mut clip = s.clipboard.lock().unwrap();
+                if clip.is_none() {
+                    *clip = Some(arboard::Clipboard::new()?);
+                }
+                clip.as_mut().unwrap().set_text(paths)?;
             }
             "open" | "reveal" | "path" | "name" => {
                 let id = *ids.first().context("No selection")?;
@@ -167,10 +193,21 @@ pub async fn manage_assets(
                     manage::launch(&path, action == "reveal")?;
                 }
             }
+            _ if ids.len() > 1000 => {
+                let mut db = library::writer(&lease.as_ref().unwrap().0)?;
+                for chunk in ids.chunks(512) {
+                    manage::change(&mut db, chunk, &action)?;
+                }
+            }
             _ => s.with(session, |lib| manage::change(&mut lib.db, &ids, &action))?,
         }
         s.with(session, |lib| {
-            lib.view = None;
+            if !matches!(
+                action.as_str(),
+                "open" | "reveal" | "name" | "path" | "paths"
+            ) {
+                lib.view = None;
+            }
             lib.info(session)
         })
     })

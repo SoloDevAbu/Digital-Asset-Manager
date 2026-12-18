@@ -116,6 +116,7 @@ fn upgrade_original_catalog_with_trash_and_search() -> Result<()> {
         text: text.into(),
         order: "added".into(),
         format: String::new(),
+        ..Default::default()
     };
     assert_eq!(lib.page(q("all", "sky"), 0, 1)?.items[0].id, 1);
     assert_eq!(lib.page(q("trash", "bay"), 0, 1)?.items[0].id, 2);
@@ -130,5 +131,23 @@ fn concurrent_jobs_require_the_active_session() -> Result<()> {
     *state.active.lock().unwrap() = Some(create(temp.path(), "Work")?);
     state.session.store(10, SeqCst);
     assert!(state.with(9, |_| Ok(())).is_err());
+    Ok(())
+}
+
+#[test]
+fn gallery_tier_maintains_source_bounds_and_cache_integrity() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut lib = create(dir.path(), "Studio")?;
+    let p = lib.root.join("previews/1.jpg");
+    let source = include_bytes!("../../tests/fixtures/0.jpg");
+    fs::write(&p, source)?;
+    let (large, v, _) = thumbnails::load(&lib.root, 1, 1440, None)?;
+    let image = image::load_from_memory(&large)?;
+    assert_eq!(image.width(), 306);
+    lib.store_thumb(1, 1440, &v, &large, true, 16 << 20)?;
+    fs::write(lib.root.join("thumbnails/dam-v1-1-1440.jpg"), b"damaged")?;
+    assert!(thumbnails::load(&lib.root, 1, 1440, Some(v))?.2);
+    assert!(thumbnails::load(&lib.root, 1, 8192, None).is_err());
+    assert_eq!(fs::read(p)?, source);
     Ok(())
 }
