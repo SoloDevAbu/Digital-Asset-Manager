@@ -125,7 +125,9 @@ test("rename inline and browse the chosen rating", async ({ page }) => {
   await item.press("F2");
   await page.getByLabel("Rename folder").fill("Editorial");
   await page.getByLabel("Rename folder").press("Enter");
-  await expect(page.locator('[data-title="Editorial"]')).toBeVisible();
+  await expect(
+    page.locator('[data-drop="folder"][data-title="Editorial"]'),
+  ).toBeVisible();
   await by(page, "Browse 4 star assets").click();
   await expect(page.locator(".grid-scroll")).toHaveAttribute(
     "data-scope",
