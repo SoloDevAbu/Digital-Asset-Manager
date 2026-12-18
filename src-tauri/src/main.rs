@@ -164,11 +164,15 @@ async fn page(
     if state.session.load(SeqCst) != session {
         return Err("Library changed".into());
     }
-    if let Some(control) = state.task.lock().unwrap().as_ref() {
-        control.browsing.store(80, SeqCst);
-    }
+    let foreground = state
+        .task
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(import::Control::foreground);
     state.latest.fetch_max(request, SeqCst);
     job(&state, move |s| {
+        let _reading = foreground;
         s.with(session, |lib| {
             let latest = s.latest.clone();
             ensure!(latest.load(SeqCst) == request, "Cancelled");

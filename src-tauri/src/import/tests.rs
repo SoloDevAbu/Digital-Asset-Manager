@@ -327,7 +327,8 @@ fn decoders_and_fallbacks_handle_mixed_sources() -> Result<()> {
         } else {
             image::DynamicImage::new_rgb8(16, 16).save(&p)?;
         }
-        assert!(media::inspect(&p, ext)?.preview);
+        let bytes = fs::read(&p)?;
+        assert!(media::inspect(&p, ext, &bytes, bytes.len() as u64)?.preview);
         let out = media::render(&p, 128)?;
         assert!(image::load_from_memory(&out).is_ok());
     }
@@ -494,5 +495,89 @@ fn managed_grid_tiers_share_a_bounded_preview() -> Result<()> {
     }
     lib.trim_step(0, 64)?;
     assert!(thumbnails::previous(&lib.db, -1, 512)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn foreground_priority_ends_with_the_last_query() {
+    let control = std::sync::Arc::new(Control::default());
+    let first = control.foreground();
+    let second = control.foreground();
+    drop(first);
+    assert_eq!(control.readers.load(SeqCst), 1);
+    drop(second);
+    assert_eq!(control.readers.load(SeqCst), 0);
+}
+
+#[test]
+fn reused_import_buffer_preserves_chunk_boundaries_and_digests() -> Result<()> {
+    let (_d, lib, src) = setup()?;
+    let stage = storage::staging(&lib.root)?;
+    let mut buffer = vec![0; 256 * 1024];
+    for len in [
+        buffer.len() + 1,
+        buffer.len(),
+        PHOTO.len(),
+        buffer.len() * 2 + 199,
+    ] {
+        let mut data = PHOTO.to_vec();
+        data.resize(len, 118);
+        let path = src.join("photo.jpg");
+        fs::write(&path, &data)?;
+        let copy = prepare::copy(&path, &stage, &Control::default(), &mut buffer)?;
+        assert_eq!(copy.bytes, len as u64);
+        assert_eq!((copy.media.width, copy.media.height), (306, 306));
+        let staged = copy.file.unwrap();
+        assert_eq!(fs::read(staged.path())?, data);
+        storage::verify(staged.path(), &copy.hash)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn occupied_or_linked_storage_is_never_replaced() -> Result<()> {
+    let (_d, lib, src) = setup()?;
+    let key = "ab".repeat(32);
+    let dest = storage::target(&lib.root, &key, "jpg", true)?;
+    fs::write(&dest, b"keep")?;
+    assert!(storage::target(&lib.root, &key, "jpg", true).is_err());
+    assert_eq!(fs::read(&dest)?, b"keep");
+    #[cfg(unix)]
+    {
+        let link = lib.root.join("originals/cd");
+        std::os::unix::fs::symlink(&src, &link)?;
+        assert!(storage::target(&lib.root, &"cd".repeat(32), "jpg", true).is_err());
+        assert!(storage::target(&lib.root, &"cd".repeat(32), "jpg", false).is_err());
+    }
+    assert!(src.is_dir());
+    Ok(())
+}
+
+#[test]
+fn failed_indexed_batch_rolls_back_and_recovers_published_files() -> Result<()> {
+    let (_d, lib, src) = setup()?;
+    generate(&src, 1)?;
+    lib.db.execute_batch(
+        "CREATE TRIGGER fail_batch AFTER UPDATE OF revision ON sequence
+         BEGIN SELECT RAISE(ABORT, 'interrupted batch'); END;",
+    )?;
+    let error = import(&lib, &src).err().expect("batch should fail");
+    assert!(error.to_string().contains("interrupted batch"));
+    let count = |table: &str| {
+        lib.db
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
+                r.get::<_, i64>(0)
+            })
+    };
+    for table in ["assets", "managed", "positions", "search"] {
+        assert_eq!(count(table)?, 0);
+    }
+    assert_eq!(count("pending")?, 1);
+    lib.db.execute_batch("DROP TRIGGER fail_batch")?;
+    let root = lib.root.clone();
+    drop(lib);
+    let reopened = library::open(&root)?;
+    assert_eq!(import(&reopened, &src)?.imported, 1);
+    assert_eq!(reopened.info(1)?.counts["all"], 1);
     Ok(())
 }

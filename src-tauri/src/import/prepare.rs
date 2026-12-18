@@ -37,7 +37,7 @@ pub fn room(bytes: u64, available: u64) -> Result<()> {
     );
     Ok(())
 }
-pub fn copy(path: &Path, dir: &Path, control: &Control) -> Result<Prepared> {
+pub fn copy(path: &Path, dir: &Path, control: &Control, buffer: &mut [u8]) -> Result<Prepared> {
     ensure!(!storage::linked(path), "Skipped symbolic link");
     let name = path
         .file_name()
@@ -52,29 +52,32 @@ pub fn copy(path: &Path, dir: &Path, control: &Control) -> Result<Prepared> {
     let mut src = fs::File::open(path)?;
     let meta = src.metadata()?;
     ensure!(meta.is_file(), "Expected regular file");
-    let media = media::inspect(path, &ext)?;
+    let first_len = meta.len().min(buffer.len() as u64) as usize;
+    src.read_exact(&mut buffer[..first_len])?;
+    let media = media::inspect(path, &ext, &buffer[..first_len], meta.len())?;
     room(meta.len(), fs2::available_space(dir)?)?;
     let mut file = tempfile::Builder::new()
         .prefix("dam-")
         .rand_bytes(16)
         .suffix(".part")
         .tempfile_in(dir)?;
-    let mut buffer = vec![0; 262144];
     let mut digest = Sha256::new();
     let mut bytes = 0;
+    let mut n = first_len;
     loop {
         control.check()?;
-        let n = src.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        bytes += n as u64;
-        ensure!(bytes <= meta.len(), "Source changed");
         file.write_all(&buffer[..n])?;
         digest.update(&buffer[..n]);
+        bytes += n as u64;
+        if bytes == meta.len() {
+            break;
+        }
+        n = (meta.len() - bytes).min(buffer.len() as u64) as usize;
+        src.read_exact(&mut buffer[..n])?;
     }
+    let after = src.metadata()?;
     ensure!(
-        bytes == meta.len() && meta.modified().ok() == src.metadata()?.modified().ok(),
+        after.len() == meta.len() && meta.modified().ok() == after.modified().ok(),
         "Source changed during import"
     );
     file.as_file().sync_data()?;

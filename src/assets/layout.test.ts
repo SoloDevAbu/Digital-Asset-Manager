@@ -75,3 +75,30 @@ test("masonry uses dimensions and packs shorter lanes without overlap", () => {
     tails.set(c.left, c.top + c.h);
   }
 });
+
+test.each(modes)("scroll updates stay inside the mounted %s buffer", (mode) => {
+  const layout = new Flow(
+    960,
+    700,
+    10000,
+    { ...defaults, mode },
+    [],
+    new Set(),
+  );
+  const middle = layout.track / 2;
+  expect(layout.needsWindow(0, 1)).toBe(true);
+  expect(layout.needsWindow(middle, middle + 1)).toBe(false);
+  expect(layout.needsWindow(middle, middle + layout.overscan)).toBe(true);
+  expect(layout.needsWindow(middle, middle - layout.overscan)).toBe(true);
+  expect(
+    layout.needsWindow(
+      layout.track - layout.viewport - 1,
+      layout.track - layout.viewport,
+    ),
+  ).toBe(true);
+});
+test("compressed tracks always refresh the logical window", () => {
+  const flow = new Flow(300, 670, 500000, defaults, [], new Set());
+  expect(flow.scale).toBeGreaterThan(1);
+  expect(flow.needsWindow(999, 1000)).toBe(true);
+});

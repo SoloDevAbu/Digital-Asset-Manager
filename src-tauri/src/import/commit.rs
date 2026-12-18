@@ -1,6 +1,6 @@
 use super::{prepare::Prepared, Report};
 use crate::storage;
-use anyhow::{ensure, Result};
+use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
     collections::HashMap,
@@ -66,7 +66,6 @@ pub fn commit(
             continue;
         }
         let dest = storage::target(root, &file.hash, &file.ext, true)?;
-        ensure!(!dest.try_exists()?, "Storage path already occupied");
         tx.prepare_cached("INSERT INTO pending VALUES(?,?)")?
             .execute(params![file.hash, file.ext])?;
         next += 1;

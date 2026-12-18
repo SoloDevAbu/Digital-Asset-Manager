@@ -129,6 +129,25 @@ export class Flow {
       ? this.width
       : Math.max(1, this.height - (this.list ? 36 : 0));
   }
+  get overscan() {
+    return this.list
+      ? this.step * 4
+      : this.horizontal
+        ? this.step * 2
+        : Math.min(this.step, 360);
+  }
+  // The browser can move an uncompressed track between React commits.
+  // Always refresh on the first movement, at boundaries and on scaled tracks.
+  needsWindow(from: number, to: number) {
+    return (
+      from !== to &&
+      (!from ||
+        !to ||
+        this.scale !== 1 ||
+        Math.abs(to - from) >= this.overscan * 0.7 ||
+        to + this.viewport >= this.track - 1)
+    );
+  }
   get track() {
     return Math.min(this.length, 32000000);
   }
@@ -230,11 +249,7 @@ export class Flow {
     const cells: Cell[] = [],
       headers: Section[] = [],
       needed = new Set<number>();
-    const over = this.list
-      ? this.step * 4
-      : this.horizontal
-        ? this.step * 2
-        : Math.min(this.step, 360);
+    const over = this.overscan;
     const from = scroll - over,
       to = scroll + this.viewport + over;
     let changed = false;

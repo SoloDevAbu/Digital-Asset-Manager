@@ -19,13 +19,23 @@ use std::{
 #[derive(Default)]
 pub struct Control {
     paused: Mutex<bool>,
-    pub browsing: AtomicUsize,
+    readers: AtomicUsize,
     wake: Condvar,
     cancelled: AtomicBool,
     pub discovered: AtomicUsize,
     done: AtomicBool,
 }
+pub struct Foreground(std::sync::Arc<Control>);
+impl Drop for Foreground {
+    fn drop(&mut self) {
+        self.0.readers.fetch_sub(1, SeqCst);
+    }
+}
 impl Control {
+    pub fn foreground(self: &std::sync::Arc<Self>) -> Foreground {
+        self.readers.fetch_add(1, SeqCst);
+        Foreground(self.clone())
+    }
     pub fn set(&self, action: &str) {
         let mut p = self.paused.lock().unwrap();
         *p = action == "pause";
@@ -88,6 +98,10 @@ pub fn run(
     mut notify: impl FnMut(&Report),
 ) -> Result<Report> {
     let mut db = library::writer(root)?;
+    // Updating all sort indexes can spill SQLite's per-statement rollback
+    // journal to disk on every insert. Only this bounded writer uses memory
+    // for temporary work. Catalog commits and pending files still use WAL.
+    db.pragma_update(None, "temp_store", "MEMORY")?;
     let stage = storage::staging(root)?;
     let source_root = root.canonicalize()?;
     if let Sources::Retry(file) = &mut sources {
@@ -123,31 +137,31 @@ pub fn run(
             control.done.store(true, SeqCst);
         });
         let inbox = std::sync::Arc::new(inbox);
-        for lane in 0..workers.clamp(1, 2) {
+        for _ in 0..workers.clamp(1, 2) {
             let inbox = inbox.clone();
             let stage = &stage;
             let output = results.clone();
-            scope.spawn(move || loop {
-                if control.check().is_err() {
-                    break;
-                }
-                // Yield to visible preview work, then recover full throughput.
-                if control
-                    .browsing
-                    .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
-                    .is_ok()
-                {
-                    thread::sleep(Duration::from_millis(if lane > 0 { 12 } else { 6 }));
-                }
-                let item = inbox.lock().unwrap().recv();
-                let Ok((path, err)) = item else { break };
-                let result = if let Some(e) = err {
-                    Err(anyhow::anyhow!(e))
-                } else {
-                    prepare::copy(&path, stage, control)
-                };
-                if output.send((path, result)).is_err() {
-                    break;
+            scope.spawn(move || {
+                let mut buffer = vec![0; 256 * 1024];
+                loop {
+                    if control.check().is_err() {
+                        break;
+                    }
+                    // Yield only while a real page read is pending. Do not penalize
+                    // the next 80 files for a query that already finished.
+                    if control.readers.load(SeqCst) > 0 {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    let item = inbox.lock().unwrap().recv();
+                    let Ok((path, err)) = item else { break };
+                    let result = if let Some(e) = err {
+                        Err(anyhow::anyhow!(e))
+                    } else {
+                        prepare::copy(&path, stage, control, &mut buffer)
+                    };
+                    if output.send((path, result)).is_err() {
+                        break;
+                    }
                 }
             });
         }

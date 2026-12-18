@@ -62,6 +62,10 @@ export class Pages {
     public session: number,
     public query: Query,
   ) {}
+  isFresh(index: number) {
+    const page = this.cache.get(index);
+    return !!page && this.fresh.has(page);
+  }
   async read(index: number) {
     const cached = this.cache.get(index);
     if (cached && this.fresh.has(cached)) return cached;
@@ -87,22 +91,36 @@ export class Pages {
   }
 }
 
-// Keep one URL per cached preview. Mounted tiles hold leases across LRU eviction.
+// Cache encoded bytes independently of WebView resources. A mounted tile
+// owns a lease. Preload alone never creates a URL or a decoded surface.
 class CachedImage {
-  readonly url: string;
-  private leases = 1;
+  private url?: string;
+  private leases = 0;
   constructor(
-    readonly blob: Blob,
+    readonly bytes: ArrayBuffer,
     readonly edge: number,
-  ) {
-    this.url = URL.createObjectURL(blob);
-  }
+  ) {}
   acquire() {
+    if (!this.url) {
+      const bytes = new Uint8Array(this.bytes) as Uint8Array & {
+        toBase64?: () => string;
+      };
+      const type = bytes[0] === 137 ? "image/png" : "image/jpeg";
+      // Small previews can skip WebKit's per-Blob registration and IPC.
+      // Bound string expansion and fall back on older desktop WebViews.
+      this.url =
+        bytes.byteLength <= 32 * 1024 && bytes.toBase64
+          ? `data:${type};base64,${bytes.toBase64()}`
+          : URL.createObjectURL(new Blob([this.bytes], { type }));
+    }
     this.leases++;
     return this.url;
   }
   release() {
-    if (--this.leases === 0) URL.revokeObjectURL(this.url);
+    if (--this.leases === 0 && this.url) {
+      if (this.url.startsWith("blob:")) URL.revokeObjectURL(this.url);
+      this.url = undefined;
+    }
   }
 }
 
@@ -127,10 +145,8 @@ export class Thumbs {
     private disk: number,
     memory: number,
   ) {
-    this.cache = new Lru(
-      memory * 1048576,
-      (item) => Math.max(item.blob.size, item.edge > 512 ? 3 * 1048576 : 65536),
-      (item) => item.release(),
+    this.cache = new Lru(memory * 1048576, (item) =>
+      Math.max(item.bytes.byteLength, item.edge > 512 ? 3 * 1048576 : 65536),
     );
   }
   subscribe = (cb: () => void) => {
@@ -140,10 +156,17 @@ export class Thumbs {
     };
   };
   pending = () => this.queue.size;
+  private frame = 0;
   private notify() {
-    this.listeners.forEach((fn) => fn());
+    if (!this.frame && this.listeners.size) {
+      this.frame = requestAnimationFrame(() => {
+        this.frame = 0;
+        this.listeners.forEach((fn) => fn());
+      });
+    }
   }
   dispose() {
+    if (this.frame) cancelAnimationFrame(this.frame);
     this.closed = true;
     this.cache.clear();
     this.queue.clear();
@@ -219,12 +242,7 @@ export class Thumbs {
         limit: this.disk,
       });
       if (!this.closed && task.listeners.size) {
-        data = new CachedImage(
-          new Blob([bytes], {
-            type: new Uint8Array(bytes)[0] === 137 ? "image/png" : "image/jpeg",
-          }),
-          task.edge,
-        );
+        data = new CachedImage(bytes, task.edge);
         this.cache.set(id, data);
       }
     } catch {

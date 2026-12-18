@@ -61,14 +61,32 @@ test("thumbnail scheduler cancels abandoned tasks and prioritizes the inspector"
     revokeObjectURL: revoke,
   });
   const thumbs = new Thumbs(1, 1, 16, 8);
-  const mock = vi.mocked(invoke).mockResolvedValue(new ArrayBuffer(10));
+  const mock = vi.mocked(invoke).mockResolvedValue(new ArrayBuffer(32769));
   const cancel = thumbs.load(0, 160, 1, () => {});
   cancel?.();
   thumbs.load(1, 160, 1, () => {});
   thumbs.load(2, 320, 3, () => {});
   await vi.waitFor(() => expect(mock).toHaveBeenCalledTimes(2));
   expect(mock.mock.calls[0][1]).toMatchObject({ key: 2 });
+  // Preloaded bytes alone do not need a WebView resource.
+  expect(revoke).not.toHaveBeenCalled();
+  const releases: (() => void)[] = [];
+  const mount = () =>
+    thumbs.load(1, 160, 2, (image) => {
+      image!.acquire();
+      releases.push(() => image!.release());
+    });
+  mount();
+  mount();
+  releases[0]();
+  expect(revoke).not.toHaveBeenCalled();
+  releases[1]();
+  expect(revoke).toHaveBeenCalledTimes(1);
+  mount();
+  expect(mock).toHaveBeenCalledTimes(2);
   thumbs.dispose();
+  expect(revoke).toHaveBeenCalledTimes(1);
+  releases[2]();
   expect(revoke).toHaveBeenCalledTimes(2);
   vi.unstubAllGlobals();
 });
@@ -107,4 +125,43 @@ test("emptying trash requires explicit confirmation", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
   expect(act).toHaveBeenCalledWith("empty", true);
   await screen.findByRole("button", { name: "Empty Trash" });
+});
+
+test("small previews share an inline URL until the last tile unmounts", async () => {
+  const thumbs = new Thumbs(1, 1, 16, 8);
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+  vi.mocked(invoke).mockResolvedValue(bytes.buffer);
+  const encode = vi.fn(() => "iVBORw==");
+  const original = Object.getOwnPropertyDescriptor(
+    Uint8Array.prototype,
+    "toBase64",
+  );
+  Object.defineProperty(Uint8Array.prototype, "toBase64", {
+    value: encode,
+    configurable: true,
+  });
+  try {
+    const urls: string[] = [];
+    const releases: (() => void)[] = [];
+    const mount = () =>
+      thumbs.load(20, 128, 1, (image) => {
+        urls.push(image!.acquire());
+        releases.push(() => image!.release());
+      });
+    mount();
+    mount();
+    await vi.waitFor(() => expect(urls).toHaveLength(2));
+    expect(urls).toEqual(Array(2).fill("data:image/png;base64,iVBORw=="));
+    expect(encode).toHaveBeenCalledTimes(1);
+    releases.forEach((release) => release());
+    mount();
+    expect(encode).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    releases[2]();
+  } finally {
+    thumbs.dispose();
+    if (original)
+      Object.defineProperty(Uint8Array.prototype, "toBase64", original);
+    else Reflect.deleteProperty(Uint8Array.prototype, "toBase64");
+  }
 });

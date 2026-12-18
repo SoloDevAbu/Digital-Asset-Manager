@@ -18,37 +18,55 @@ pub fn relative(hash: &str, ext: &str) -> Result<String> {
     );
     Ok(format!("originals/{}/{hash}.{ext}", &hash[..2]))
 }
-pub fn folder(p: &Path) -> Result<()> {
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 1024 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+pub fn linked(p: &Path) -> bool {
+    p.symlink_metadata().is_ok_and(|m| is_link(&m))
+}
+fn check_folder(p: &Path, meta: &fs::Metadata) -> Result<()> {
     ensure!(
-        !linked(p) && p.is_dir(),
+        !is_link(meta) && meta.is_dir(),
         "Unavailable or linked directory {}",
         p.display()
     );
     Ok(())
 }
-pub fn linked(p: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        p.symlink_metadata()
-            .is_ok_and(|m| m.file_attributes() & 1024 != 0)
-    }
-    #[cfg(not(windows))]
-    {
-        p.is_symlink()
-    }
+pub fn folder(p: &Path) -> Result<()> {
+    check_folder(p, &p.symlink_metadata()?)
 }
 pub fn target(root: &Path, hash: &str, ext: &str, create: bool) -> Result<PathBuf> {
     let path = root.join(relative(hash, ext)?);
     folder(&root.join("originals"))?;
     let dir = path.parent().unwrap();
-    if create && !dir.try_exists()? {
-        fs::create_dir(dir)?;
+    // Use a single non-following stat per component. Never reuse directory
+    // validation across files: a directory could have been replaced.
+    match dir.symlink_metadata() {
+        Ok(m) => check_folder(dir, &m)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if create {
+                fs::create_dir(dir)?;
+                folder(dir)?;
+            }
+        }
+        Err(e) => return Err(e.into()),
     }
-    if dir.try_exists()? || linked(dir) {
-        folder(dir)?;
+    match path.symlink_metadata() {
+        Ok(m) => {
+            ensure!(!is_link(&m), "Linked originals are unsupported");
+            ensure!(!create, "Storage path already occupied");
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
     }
-    ensure!(!linked(&path), "Linked originals are unsupported");
     Ok(path)
 }
 pub fn managed(root: &Path, db: &Connection, id: i64) -> Result<PathBuf> {

@@ -19,6 +19,7 @@
   overflow: clip;
 }
 .asset-row {
+  contain: layout style;
   position: absolute;
   min-width: 0;
 }
@@ -36,6 +37,7 @@
   min-height: 0;
 }
 .asset-row .skeleton {
+  animation: none;
   border-radius: 9px;
 }
 .asset-row strong,
@@ -190,7 +192,7 @@
 .resize:hover {
   border-color: var(--accent);
 }
-.mode-List .asset-row:nth-child(even) .tile {
+.mode-List .asset-row.stripe .tile {
   background: color-mix(in srgb, var(--rail) 70%, transparent);
 }
 .mode-List .asset-row .tile:hover {

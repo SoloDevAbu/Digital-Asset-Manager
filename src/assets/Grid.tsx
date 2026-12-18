@@ -275,6 +275,7 @@ export function Grid({
     async function load() {
       if (q.group) wanted.add(0);
       for (const page of wanted) {
+        if (ready && pages.isFresh(page)) continue;
         const result = await pages.read(page);
         if (!alive) return;
         setTotal(result.total);
@@ -600,13 +601,7 @@ export function Grid({
           const n = strip
             ? e.currentTarget.scrollLeft
             : e.currentTarget.scrollTop;
-          if (
-            flow.scale !== 1 ||
-            Math.abs(n - scroll) > Math.min(130, flow.step * 0.52) ||
-            !n ||
-            n + flow.viewport >= flow.track - 1
-          )
-            scrollTo(n);
+          if (flow.needsWindow(scroll, n)) scrollTo(n);
           if (context) menu(undefined);
         }}
         onWheel={(e) => {
@@ -714,7 +709,7 @@ export function Grid({
                   <div
                     key={i}
                     id={"cell-" + i}
-                    className="asset-row"
+                    className={list && i % 2 ? "asset-row stripe" : "asset-row"}
                     style={{
                       top: c.top + (strip ? 0 : offset),
                       left: c.left + (strip ? offset : 0),

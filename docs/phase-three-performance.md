@@ -2,6 +2,24 @@
 
 Keep the [Phase 1 workload](performance.md) and [Phase 2 import runs](phase-two-performance.md). CI checks correctness, bounded viewport size, offline behavior, native interaction, packaging and artifact downloads. Timing is reported separately because host contention, graphics acceleration and display timing vary.
 
+## Background import investigation
+
+The Phase 3 indexes increased the number of dirty pages per insert. On Linux a 1,024-row SQLite 3.53.1 probe with 32 rows per transaction and the schema 3 indexes made 17,451 `pwrite64` calls. Using `temp_store=MEMORY` reduced that to 2,151 calls. The probe counts syscalls separately from the app's disk byte measurements. PRoot makes frequent syscalls particularly expensive.
+
+The import writer now keeps statement rollback scratch space in memory. It still commits the pending file list and then the indexed catalog changes in separate on-disk WAL transactions. Batches remain limited to 32. This setting is local to the import connection so a large interactive sort cannot consume unbounded RAM through this change. A fault-injection test aborts the index transaction after the asset, FTS row and ranks were written, checks rollback and reopens the catalog to recover the published file.
+
+The browser now releases the shared thumbnail URL on the last unmount, with a native base64 path for small images on supported WebViews. It keeps the existing encoded cache budget. The virtualizer reuses its mounted margin between scroll updates. The mixed-mode benchmark counts every interval over 25 ms separately for each view. Compare warmed modes separately from a cold Grid scroll.
+
+The same 10,000 distinct JPEG files were imported into fresh 1,000-row libraries while scrolling, one build at a time on the Linux setup below. All copies matched their source bytes and SHA-256 digests. SQLite integrity, foreign keys, thumbnail accounting and empty staging and pending records were verified on all three libraries.
+
+| Desktop release | Time | Callbacks/s | Mean CPU | Mean / peak RSS (MiB) | Mean PSS (MiB) | Recovery RSS (MiB) | Writes (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Phase 2 77cda56 | 41.65 s | 38.2 | 138.6% | 345 / 380 | 249 | 346 | 578 |
+| Phase 3 6a7632e | 69.56 s | 42.6 | 128.9% | 348 / 363 | 252 | 359 | 691 |
+| Phase 3 optimized | 33.97 s | 44.4 | 145.3% | 325 / 340 | 229 | 329 | 626 |
+
+The optimized import took 51% less time than the prior PR revision. Mean CPU rose while the job was active. The shorter run used about 49 CPU-seconds versus 90 before. Disk writes still exceed Phase 2. The extra indexes remain in place and scrolling for different durations exercises different numbers of thumbnails.
+
 ## Reference and first trials
 
 Debian 13 x86_64, Xeon Platinum 8573C, four-core quota, 32 GiB limit, WebKitGTK 2.52.6, Xvfb, PRoot, jemalloc and Rust 1.96 release builds. The harness samples the host and WebKit children every 200 ms. It excludes the launcher and display server. CPU uses 100% per core. RSS double counts shared pages. PSS apportions them. Idle measures ten seconds. The large fixtures repeat 16 photographs across up to 4,096 keys. About 1% of rows are in Trash. A cold launch uses a fresh thumbnail cache. OS caches are uncontrolled.
@@ -47,13 +65,14 @@ for n in 100000 500000; do
   cargo run --release --locked --manifest-path src-tauri/Cargo.toml --example fixtures -- "../Browse-$n" "$n" photos
   python scripts/measure.py "../Browse-$n"
   DAM_BROWSE_BENCH=1 python scripts/measure.py "../Browse-$n"
+  python scripts/measure.py "../Browse-$n"
 done
 pnpm exec playwright test --workers=1
 ```
 
 The instrumented native runners use a private WebView and check for a fresh Grid at startup. Previously a mixed-mode run could leave Gallery selected for the next vertical scroll test. That invalid run is excluded. Production still persists preferences and Playwright checks persistence across reloads.
 
-The first desktop command runs 1,800 animation frames, 36 jumps and 24 scope switches. The second uses the warmed catalog. Each mode advances 320 frames followed by seven jumps. It samples DOM size every 12 frames. The slow count tracks intervals over 25 ms as a proxy for missed frames. Request counters are deltas at render time during continuous scrolling. They cover page loads and thumbnail starts and memory hits, excluding jumps, other IPC and in-flight sharing. Jumps wait for two callbacks and a mounted tile. Gallery steps wait for an image element. These measure feedback, not completed image presentation.
+The first and third desktop commands run 1,800 animation frames, 36 jumps and 24 scope switches. The second uses the warmed catalog for mixed browsing. The third launches a new process with the populated disk cache. Each mode advances 320 frames followed by seven jumps. It samples DOM size every 12 frames. The slow count tracks intervals over 25 ms as a proxy for missed frames. Request counters are deltas at render time during continuous scrolling. They cover page loads and thumbnail starts and memory hits, excluding jumps, other IPC and in-flight sharing. Jumps wait for two callbacks and a mounted tile. Gallery steps wait for an image element. These measure feedback, not completed image presentation.
 
 The switching stage includes 24 Gallery steps, 24 mode changes, 24 size changes, 20 sidebar changes and selecting all active results. After seven seconds of recovery, four further passes scroll 120 frames per mode. The last ten seconds measure settled memory. A short soak cannot prove the absence of leaks. Playwright measures rectangle selection, an exact 100,000-row selection and viewport resizing separately using the browser bridge. Run on physical Windows and macOS devices to assess display frames, longer sessions and varied media.
 
