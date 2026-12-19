@@ -27,6 +27,16 @@ pub struct Query {
     pub direction: String,
     #[serde(default)]
     pub group: String,
+    #[serde(default)]
+    pub rules: Option<crate::discovery::Rule>,
+    #[serde(default)]
+    pub fuzzy: bool,
+    #[serde(default)]
+    pub mapped: bool,
+    #[serde(default)]
+    pub relevance: bool,
+    #[serde(default)]
+    pub tick: u64,
     pub text: String,
     pub format: String,
 }
@@ -84,6 +94,7 @@ impl View {
     pub fn stable_after_organization(&self) -> bool {
         self.query.scope == "all"
             && self.query.text.is_empty()
+            && self.query.rules.is_none()
             && !matches!(self.query.order.as_str(), "favorite" | "stars")
     }
     #[allow(dead_code)]
@@ -134,7 +145,13 @@ impl Query {
             && self.scope == "all"
             && self.order == "added"
             && self.format.is_empty()
+            && self.rules.is_none()
             && !self.text.is_empty()
+            && !self.text.contains([':', '*', '\\'])
+            && self
+                .text
+                .split_whitespace()
+                .all(|s| !s.starts_with('-') && s.chars().any(char::is_alphanumeric))
     }
 }
 impl Library {
@@ -207,7 +224,11 @@ impl Library {
             groups: vec![],
         };
         let mut args = vec![];
-        if let Some(id) = q.scope.strip_prefix("asset:") {
+        if let Some(id) = q
+            .scope
+            .strip_prefix("asset:")
+            .filter(|_| q.text.is_empty() && q.rules.is_none() && q.format.is_empty())
+        {
             let id = id.parse::<i64>()?;
             view.ids = self
                 .db
@@ -241,6 +262,7 @@ impl Library {
             }
             "recent" => conditions.push("added>=unixepoch('now','-30 days')"),
             "all" | "trash" => (),
+            s if s.starts_with("asset:")=>{args.push(s[6..].parse::<i64>()?.to_string()); conditions.push("id=?");},
             s if s.starts_with("folder:") || s.starts_with("tag:") => {
                 let (kind, id) = s.split_once(':').unwrap();
                 args.push(id.parse::<i64>()?.to_string());
@@ -256,33 +278,21 @@ impl Library {
             conditions.push("format=?");
             args.push(q.format.clone());
         }
-        // Active FTS rowids match one-based date ranks. Other sorts use asset IDs.
-        if !q.text.is_empty() {
-            ensure!(q.text.len() <= 512, "Search is too long");
-            let terms = q
-                .text
-                .split_whitespace()
-                .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
-                .collect::<Vec<_>>();
-            if q.ranked() {
-                let count = i64::MAX;
-                let mut stmt = self.db.prepare_cached(SEARCH)?;
-                let result = stmt
-                    .query_map(params![terms.join(" AND "), count], |r| r.get(0))?
-                    .take(1000001)
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                ensure!(result.len() <= 1000000, "Narrow the search");
-                view.ids = result;
-                return Ok(view);
-            }
-            conditions.push(if q.scope == "trash" {
-                "id IN (SELECT asset FROM archived WHERE archived MATCH ?)"
-            } else {
-                "id IN (SELECT asset FROM search WHERE search MATCH ?)"
-            });
-            args.push(terms.join(" AND "));
+        if q.ranked() {
+            view.ids = crate::discovery::quick_ranks(&self.db, q)?;
+            return Ok(view);
         }
-        let ordering = if q.scope == "viewed" && q.order == "added" && q.group.is_empty() {
+        let plan;
+        let mut relevance = None;
+        if !q.text.is_empty() || q.rules.is_some() {
+            plan = crate::discovery::compile(&self.db, q)?;
+            conditions.push(&plan.predicate);
+            args.extend(plan.args);
+            relevance = plan.ordering;
+        }
+        let ordering = if let Some(order) = relevance {
+            order
+        } else if q.scope == "viewed" && q.order == "added" && q.group.is_empty() {
             "(SELECT stamp FROM viewed WHERE asset=assets.id) DESC,id DESC".into()
         } else {
             q.sort()?
@@ -402,6 +412,7 @@ impl Library {
             && pristine_name
             && q.format.is_empty()
             && q.text.is_empty()
+            && q.rules.is_none()
             && (q.scope == "all" || (q.scope == "untagged" && q.order == "added"));
         let (total, ids) = if direct {
             let key = if q.scope == "all" { &q.order } else { &q.scope };
@@ -614,6 +625,7 @@ impl Library {
             ensure!(
                 q.standard()
                     && q.text.is_empty()
+                    && q.rules.is_none()
                     && q.format.is_empty()
                     && (q.scope == "all" && matches!(q.order.as_str(), "added" | "name")
                         || q.scope == "untagged" && q.order == "added"),

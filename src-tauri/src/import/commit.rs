@@ -51,6 +51,7 @@ pub fn commit(
         [],
         |r| r.get(0),
     )?;
+    let first_id = next;
     let mut seen = HashMap::new();
     let mut ready = vec![];
     for (source, file) in batch.drain(..) {
@@ -99,6 +100,10 @@ pub fn commit(
             tx.prepare_cached(sql)?.execute(params![target, id])?;
         }
     }
+    tx.execute(
+        "INSERT INTO name_parts(rowid,name) SELECT id,name FROM assets WHERE id>? AND id<=?",
+        params![first_id, next],
+    )?;
     tx.execute("UPDATE sequence SET last_id=?, revision=revision+1", [next])?;
     tx.execute(
         "INSERT OR IGNORE INTO preferences VALUES('dynamic','1')",

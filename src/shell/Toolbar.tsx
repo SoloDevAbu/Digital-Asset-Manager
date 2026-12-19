@@ -1,3 +1,5 @@
+import { SearchBox } from "../discovery/Search";
+import { useFinder } from "../discovery/store";
 import { type RefObject } from "react";
 import {
   ArrowUp,
@@ -15,10 +17,8 @@ import {
   PanelLeftOpen,
   PanelRight,
   Plus,
-  Search,
   Settings2,
   SlidersHorizontal,
-  X,
 } from "lucide-react";
 import { Icon, Menu } from "./controls";
 import { LibraryMenu, type Action } from "./Sidebar";
@@ -36,8 +36,7 @@ interface Props {
   query: Query;
   filter: (patch: Partial<Query>) => void;
   search: RefObject<HTMLInputElement | null>;
-  text: string;
-  type: (text: string) => void;
+
   back?: () => void;
   forward?: () => void;
   prefs: Preferences;
@@ -52,8 +51,7 @@ export function Toolbar({
   query,
   filter,
   search,
-  text,
-  type,
+
   back,
   forward,
   prefs,
@@ -61,6 +59,7 @@ export function Toolbar({
   action,
   settings,
 }: Props) {
+  const finder = useFinder();
   const { key, min, max, step } = sizing(prefs);
   return (
     <>
@@ -84,24 +83,7 @@ export function Toolbar({
           <ChevronRight />
         </button>
         <h1>{title}</h1>
-        <label className="search">
-          <Search size={16} />
-          <input
-            ref={search}
-            type="text"
-            aria-label="Search assets"
-            placeholder="Search assets…"
-            disabled={!lib}
-            maxLength={120}
-            value={text}
-            onChange={(e) => type(e.target.value)}
-          />
-          {text ? (
-            <Icon icon={X} label="Clear search" onClick={() => type("")} />
-          ) : (
-            <kbd>{modifier} F</kbd>
-          )}
-        </label>
+        <SearchBox key={lib?.session} input={search} />
         <Icon
           label="Import"
           className="import"
@@ -155,17 +137,36 @@ export function Toolbar({
           onChange={(e) => change({ [key]: +e.target.value })}
         />
         <div className="spacer" />
+        {lib && (
+          <Icon
+            icon={SlidersHorizontal}
+            label="Advanced filters"
+            title={modifier + " Shift F · Advanced filters"}
+            aria-pressed={!!query.rules}
+            onClick={() => finder.open("filters")}
+          />
+        )}
         <Menu
           label="Filter"
           trigger={
             <>
-              <SlidersHorizontal />
-              <span>{query.format || "Filter"}</span>
+              <span>{query.format || "Format"}</span>
+              <ChevronDown />
             </>
           }
         >
           {(close) => (
             <>
+              <button
+                disabled={!lib}
+                onClick={() => {
+                  close();
+                  finder.open("filters");
+                }}
+              >
+                <SlidersHorizontal />
+                Advanced filters
+              </button>
               <strong>File format</strong>
               {["", ...(lib?.formats || [])].map((f) => (
                 <button

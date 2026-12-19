@@ -51,6 +51,20 @@ export class Pages {
   cache = new Lru<number, Page>(12);
   private fresh = new WeakSet<Page>();
   pinned?: number;
+  private count?: number;
+  private listeners = new Set<() => void>();
+  subscribeCount = (notify: () => void) => {
+    this.listeners.add(notify);
+    return () => {
+      this.listeners.delete(notify);
+    };
+  };
+  readCount = () => this.count;
+  publishCount(n: number) {
+    if (this.count === n) return;
+    this.count = n;
+    this.listeners.forEach((fn) => fn());
+  }
   revision = 0;
   total = 0;
   groups: [string, number][] = [];
@@ -98,6 +112,7 @@ export class Pages {
     if (request === serial && generation === this.fresh) {
       this.revision = result.revision;
       this.total = result.total;
+      this.publishCount(result.total);
       if (!index) this.groups = result.groups ?? [];
       this.cache.set(index, result);
       generation.add(result);

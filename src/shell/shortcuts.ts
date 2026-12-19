@@ -6,6 +6,7 @@ export const shortcuts: Record<string, string> = {
   "Rate / clear": "1–5 / 0",
   Undo: modifier + " Z",
   Redo: modifier + " Shift Z",
+  "Advanced filters": modifier + " Shift F",
   Search: modifier + " F / K",
   "Switch views": modifier + " 1–4",
   "Select all": modifier + " A",

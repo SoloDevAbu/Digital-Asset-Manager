@@ -127,8 +127,10 @@ pub fn purge(root: &Path, db: &mut Connection, ids: &[i64], empty: bool) -> Resu
                 "Only trashed assets can be deleted"
             );
             tx.execute("DELETE FROM archived WHERE rowid=?", [id])?;
+            tx.execute("DELETE FROM name_parts WHERE rowid=?", [id])?;
             crate::thumbnails::forget(root, &tx, id)?;
         }
+        crate::discovery::flush(&tx)?;
         bump(&tx, "trash", -(batch.len() as i64))?;
         tx.execute("UPDATE sequence SET revision=revision+1", [])?;
         tx.commit()?;

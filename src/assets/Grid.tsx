@@ -1,3 +1,4 @@
+import { highlightTerms } from "../discovery/model";
 import {
   useCallback,
   useEffect,
@@ -38,8 +39,8 @@ interface Props extends Options {
   directImport: (mode: string) => void;
   act: (action: string) => void;
   update: Update;
-  total: number;
-  setTotal: (n: number) => void;
+  restore: number;
+
   revision: number;
 }
 
@@ -56,8 +57,7 @@ export function Grid({
   change,
   picks,
   cache,
-  total,
-  setTotal,
+  restore,
   revision,
   update,
   act,
@@ -70,6 +70,7 @@ export function Grid({
   const [scroll, scrollTo] = useState(0);
   const [error, fail] = useState("");
   const [retry, reload] = useState(0);
+  const [total, setTotal] = useState(0);
   const [ready, setReady] = useState(false);
   const [, render] = useState(0);
   const [closed, collapse] = useState(new Set<string>());
@@ -254,9 +255,21 @@ export function Grid({
     };
   });
   const q = pages.query;
+  const highlight = useMemo(() => highlightTerms(q.text, q.rules), [q]);
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (ready && !restored.current && ref.current) {
+      restored.current = true;
+      if (restore > 0 && !strip) {
+        ref.current.scrollTop = restore;
+        scrollTo(ref.current.scrollTop);
+      }
+    }
+  }, [ready, restore, strip]);
   const pinned =
     q.scope === "all" &&
     !q.text &&
+    !q.rules &&
     !q.format &&
     !(q.order === "name" && q.direction === "asc" && !q.group);
   useLayoutEffect(() => {
@@ -286,7 +299,7 @@ export function Grid({
   if (!wanted.size) wanted.add(0);
   const key = [...wanted].join(",");
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let alive = true;
     fail("");
     async function load() {
@@ -301,7 +314,11 @@ export function Grid({
       }
     }
     load().catch((err) => {
-      if (alive) fail(String(err));
+      if (alive) {
+        pages.publishCount(0);
+        setTotal(0);
+        fail(String(err));
+      }
     });
     return () => {
       alive = false;
@@ -575,7 +592,7 @@ export function Grid({
     pick.focus && cells.some((c) => c.index === pick.focus?.index)
       ? pick.focus.index
       : undefined;
-  const filtered = q.text || q.format;
+  const filtered = q.text || q.format || q.rules;
   return (
     <div
       className={
@@ -589,6 +606,7 @@ export function Grid({
       {strip && ready && total > 0 && (
         <div className="stage-wrap" onContextMenu={(e) => popup(e, large)}>
           <Stage
+            highlight={highlight}
             asset={large}
             index={current}
             total={total}
@@ -605,6 +623,8 @@ export function Grid({
         data-hits={cache.hits}
         data-thumbnails={cache.requests}
         data-scope={q.scope}
+        data-search={ready ? q.text : undefined}
+        aria-busy={!ready && !error}
         aria-multiselectable="true"
         aria-label="Assets"
         aria-activedescendant={
@@ -736,6 +756,7 @@ export function Grid({
                   >
                     {item ? (
                       <Tile
+                        highlight={highlight}
                         index={i}
                         item={item}
                         selected={includes(pick.spans, i)}

@@ -129,7 +129,15 @@ export function ListHead({ prefs: p, change }: Options) {
   );
 }
 
+function marked(name: string, re?: RegExp) {
+  return re
+    ? name
+        .split(re)
+        .map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))
+    : name;
+}
 type ItemProps = {
+  highlight?: RegExp;
   item: Asset;
   selected: boolean;
   index: number;
@@ -143,6 +151,7 @@ type ItemProps = {
 };
 export const Tile = memo(function Tile({
   item: a,
+  highlight,
   selected,
   index,
   cache,
@@ -210,7 +219,7 @@ export const Tile = memo(function Tile({
             {k === "name" ? (
               <>
                 {photo}
-                <strong>{a.name}</strong>
+                <strong>{marked(a.name, highlight)}</strong>
               </>
             ) : k === "stars" ? (
               a.stars ? (
@@ -236,7 +245,7 @@ export const Tile = memo(function Tile({
       ) : (
         <>
           {photo}
-          {!strip && p.names && <strong>{a.name}</strong>}
+          {!strip && p.names && <strong>{marked(a.name, highlight)}</strong>}
           {!strip && p.meta && (
             <small>
               {a.format} <i /> {a.width ? dimensions : size(a.bytes)}
@@ -249,12 +258,14 @@ export const Tile = memo(function Tile({
 });
 
 export function Stage({
+  highlight,
   asset,
   cache,
   index,
   total,
   move,
 }: {
+  highlight?: RegExp;
   asset?: Asset;
   cache: Thumbs;
   index: number;
@@ -289,7 +300,7 @@ export function Stage({
         onClick={() => move(index + 1)}
       />
       <div className="stage-title">
-        <strong>{asset?.name}</strong>
+        <strong>{marked(asset?.name ?? "", highlight)}</strong>
         <span>
           {(index + 1).toLocaleString("en-US")} /{" "}
           {total.toLocaleString("en-US")}

@@ -125,7 +125,112 @@ export function preview({
       Array.from({ length: Math.min(b - a, 1024) }, (_, i) => a + i),
     ) ||
     [];
+  // The preview repeats a bounded 80-row pattern. Native SQLite owns the
+  // parser, ranking, persistent history and full rule semantics.
+  let definitions: any[] = [],
+    history: string[] = [];
+  let nextId = 1;
+  function match(r: any, i: number): boolean {
+    if (!r) return true;
+    const v = r.value?.toLowerCase() ?? "";
+    const b = r.children
+      ? r.field === "all"
+        ? r.children.every((x: any) => match(x, i))
+        : r.children.some((x: any) => match(x, i))
+      : r.field === "type"
+        ? v === "image"
+        : r.field === "ext"
+          ? formats[i % 5].toLowerCase() === v
+          : r.field === "tag"
+            ? tags[label[i % 16]].toLowerCase() === v
+            : r.field === "favorite"
+              ? favorite(i) === (v === "true")
+              : ["text", "name"].includes(r.field)
+                ? titles[i % 16].toLowerCase().includes(v)
+                : true;
+    return r.exclude ? !b : b;
+  }
+  function matches(r: any) {
+    const ids = Array.from({ length: 80 }, (_, i) => i).filter((i) =>
+      match(r, i),
+    );
+    return {
+      count:
+        Math.floor(total / 80) * ids.length +
+        ids.filter((i) => i < total % 80).length,
+      names: ids.slice(0, 4).map((i) => titles[i % 16]),
+    };
+  }
   async function invoke(cmd: string, args: Args) {
+    if (cmd === "discover") {
+      const r = args.request;
+      const item = definitions.find((d) => d.id === r.id);
+      switch (r.action) {
+        case "list":
+          return {
+            items: definitions.filter((d) => d.kind === r.kind),
+            more: false,
+          };
+        case "suggest":
+          return {
+            options: entries
+              .filter(
+                (e) =>
+                  (!r.kind || e.kind === r.kind) &&
+                  e.name.toLowerCase().startsWith(r.text.toLowerCase()),
+              )
+              .map((e) => [e.kind, e.id, e.name]),
+            saved: definitions.filter((d) => d.kind === "saved"),
+            history: history.map((t) => [t, 1]),
+            frequent: [],
+          };
+        case "parse":
+          if (!r.query.text && r.query.rules) return r.query.rules;
+          return {
+            field: "all",
+            children: [
+              ...(r.query.rules ? [r.query.rules] : []),
+              ...(r.query.text
+                ? [{ field: "text", op: "prefix", value: r.query.text }]
+                : []),
+            ],
+          };
+        case "preview":
+          return matches(r.rule);
+        case "counts":
+          return r.ids.map((id: number) => [
+            id,
+            matches(definitions.find((d) => d.id === id)?.rule).count,
+          ]);
+        case "get":
+          return item;
+        case "save":
+          if (item) Object.assign(item, r);
+          else definitions.push({ ...r, id: nextId++ });
+          return;
+        case "remove":
+          definitions = definitions.filter((d) => d !== item);
+          return;
+        case "move": {
+          const i = definitions.indexOf(item);
+          if (definitions[i + r.direction])
+            definitions.splice(i + r.direction, 0, ...definitions.splice(i, 1));
+          return;
+        }
+        case "remember":
+          history = [r.text, ...history.filter((t) => t !== r.text)].slice(
+            0,
+            r.limit,
+          );
+          return;
+        case "forget":
+          history = history.filter((t) => r.text && t !== r.text);
+          return;
+        case "trim":
+          history = history.slice(0, r.limit);
+          return;
+      }
+    }
     const { action, id, key, query, start, limit } = args;
     if (cmd === "library_action") {
       if (action === "close") return null;
@@ -291,7 +396,14 @@ export function preview({
     }
     if (cmd === "page") {
       const matches = (index: number) =>
-        titles[index % 16].toLowerCase().includes(query.text.toLowerCase()) &&
+        match(query.rules, index) &&
+        query.text.split(/\s+/).every((v) => {
+          const [field, value] = v.split(":");
+          return match(
+            { field: value ? field : "text", value: value ?? field },
+            index,
+          );
+        }) &&
         (!query.format || formats[index % 5] === query.format) &&
         (!query.scope.startsWith("tag:") ||
           query.scope === "tag:" + label[index % 16]) &&
