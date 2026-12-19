@@ -207,6 +207,14 @@ pub(super) fn write(
         // Keep the newest complete gestures. Never split a large gesture.
         tx.execute("DELETE FROM edits WHERE id IN (SELECT id FROM (SELECT id,row_number() OVER w AS step,sum(n) OVER w AS used FROM edits WINDOW w AS (ORDER BY id DESC)) WHERE step>40 OR used>1000000)",[])?;
     }
+    crate::discovery::flush(&tx)?;
+    if matches!(r.action.as_str(), "delete" | "merge") {
+        crate::discovery::repair_links(
+            &tx,
+            &r.kind,
+            if r.action == "merge" { r.value } else { 0 },
+        )?;
+    }
     check(100)?;
     tx.commit()?;
     Ok(())

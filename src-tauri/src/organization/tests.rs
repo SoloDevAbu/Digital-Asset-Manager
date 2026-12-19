@@ -421,3 +421,67 @@ fn edit_during_import_does_not_retarget_the_next_batch() -> Result<()> {
     assert_eq!(lib.info(1)?.counts["untagged"], 5);
     Ok(())
 }
+
+#[test]
+fn smart_folder_follows_live_edits_merges_and_trash() -> Result<()> {
+    let (_dir, mut lib) = fixture(5)?;
+    let call = |db: &Connection, r| crate::discovery::dispatch(db, r);
+    apply(
+        &mut lib,
+        json!({"action":"assign","kind":"tag","name":"UI,UX"}),
+        &[1, 2],
+    )?;
+    let id = call(
+        &lib.db,
+        json!({"action":"save","kind":"smart","name":"Picks","icon":"star","color":"#34567c","rule":{"field":"all","children":[{"field":"tag","value":"UI"},{"field":"favorite","value":"true"}]}}),
+    )?;
+    let matches = |lib: &library::Library| -> Result<usize> {
+        Ok(call(&lib.db, json!({"action":"counts","ids":[id]}))?[0][1]
+            .as_u64()
+            .unwrap() as usize)
+    };
+    assert_eq!(matches(&lib)?, 0);
+    apply(
+        &mut lib,
+        json!({"action":"assign","kind":"favorite","value":1}),
+        &[1, 2, 3],
+    )?;
+    assert_eq!(matches(&lib)?, 2);
+    apply(
+        &mut lib,
+        json!({"action":"style","kind":"tag","id":1,"name":"Interface","color":"#5678ab"}),
+        &[],
+    )?;
+    assert_eq!(
+        call(&lib.db, json!({"action":"get","id":id}))?["rule"]["children"][0]["value"],
+        "Interface"
+    );
+    apply(
+        &mut lib,
+        json!({"action":"merge","kind":"tag","id":1,"value":2}),
+        &[],
+    )?;
+    assert_eq!(
+        call(&lib.db, json!({"action":"get","id":id}))?["rule"]["children"][0]["id"],
+        2
+    );
+    assert_eq!(matches(&lib)?, 2);
+    manage::change(&mut lib.db, &[2], "trash")?;
+    assert_eq!(matches(&lib)?, 1);
+    manage::change(&mut lib.db, &[2], "restore")?;
+    assert_eq!(matches(&lib)?, 2);
+    apply(
+        &mut lib,
+        json!({"action":"delete","kind":"tag","id":2}),
+        &[],
+    )?;
+    apply(
+        &mut lib,
+        json!({"action":"assign","kind":"tag","name":"UX"}),
+        &[1],
+    )?;
+    assert_eq!(matches(&lib)?, 0);
+    call(&lib.db, json!({"action":"remove","id":id}))?;
+    assert_eq!(ids(&mut lib, "all")?, [1, 2, 3, 4, 5]);
+    Ok(())
+}

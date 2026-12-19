@@ -48,6 +48,11 @@ export interface Page {
   groups?: [string, number][];
 }
 export interface Query {
+  rules?: import("../discovery/model").Rule;
+  relevance?: boolean;
+  fuzzy?: boolean;
+  mapped?: boolean;
+  tick?: number;
   scope: string;
   order: Order;
   direction: "asc" | "desc";

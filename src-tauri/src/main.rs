@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod catalog;
+mod discover_commands;
+mod discovery;
 mod import;
 mod library;
 mod manage;
@@ -31,6 +33,8 @@ struct State {
     active: Mutex<Option<Library>>,
     session: AtomicU64,
     latest: Arc<AtomicU64>,
+    preview: Arc<AtomicU64>,
+    counts: Arc<AtomicU64>,
     jobs: AtomicUsize,
     task: Mutex<Option<Arc<import::Control>>>,
     retry: Mutex<Option<fs::File>>,
@@ -179,6 +183,14 @@ async fn page(
         s.with(session, |lib| {
             let latest = s.latest.clone();
             ensure!(latest.load(SeqCst) == request, "Cancelled");
+            // Opt-in only for fixed storage. A mapped window avoids thousands
+            // of individual reads on a cold, scattered posting list. Release
+            // it before returning, including on interruption.
+            let mapped =
+                query.mapped && start == 0 && (!query.text.is_empty() || query.rules.is_some());
+            if mapped {
+                lib.db.execute_batch("PRAGMA mmap_size=1073741824")?;
+            }
             lib.db
                 .progress_handler(1000, Some(move || latest.load(SeqCst) != request));
             // Counts, positions and metadata must share one WAL snapshot.
@@ -189,6 +201,9 @@ async fn page(
             lib.db.progress_handler(0, None::<fn() -> bool>);
             if !lib.db.is_autocommit() {
                 lib.db.execute_batch("ROLLBACK")?;
+            }
+            if mapped {
+                lib.db.execute_batch("PRAGMA mmap_size=0")?;
             }
             result
         })
@@ -346,6 +361,13 @@ fn main() {
                 window.eval("window.__organize=true").unwrap();
             }
             #[cfg(feature = "bench-ui")]
+            if std::env::var_os("DAM_SEARCH_BENCH").is_some() {
+                window.eval("window.__searchBench=true").unwrap();
+                if std::env::var_os("DAM_MAPPED").is_some() {
+                    window.eval("window.__mapped=true").unwrap();
+                }
+            }
+            #[cfg(feature = "bench-ui")]
             if std::env::var_os("DAM_CAPTURE").is_some() {
                 window.eval("window.__capture=true").unwrap();
             }
@@ -373,6 +395,7 @@ fn main() {
             update,
             thumbnail,
             trim_cache,
+            discover_commands::discover,
             organization::org_read,
             organization::organize,
             organization::cancel_edit,

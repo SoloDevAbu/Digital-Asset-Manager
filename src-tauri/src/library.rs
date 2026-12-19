@@ -44,6 +44,18 @@ pub fn valid_name(name: &str) -> Result<()> {
 }
 
 fn configure(db: &Connection) -> Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    db.create_scalar_function(
+        "fold",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            Ok(ctx
+                .get::<Option<String>>(0)?
+                .unwrap_or_default()
+                .to_lowercase())
+        },
+    )?;
     db.busy_timeout(std::time::Duration::from_secs(3))?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-8192;")?;
     Ok(())
@@ -65,6 +77,7 @@ pub fn create(parent: &Path, name: &str) -> Result<Library> {
     tx.execute_batch(include_str!("../migrations/002.sql"))?;
     tx.execute_batch(include_str!("../migrations/003.sql"))?;
     migrate_org(&tx)?;
+    crate::discovery::install(&tx)?;
     tx.execute("INSERT INTO libraries VALUES(1,?1,unixepoch())", [name])?;
     tx.commit()?;
     let file = fs::File::create_new(root.join("library.json"))?;
@@ -120,7 +133,7 @@ pub fn open(root: &Path) -> Result<Library> {
     let lock = lock_library(root)?;
     let mut db = writer(root)?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version < 4 {
+    if version < 5 {
         let tx = db.transaction()?;
         if version == 1 {
             tx.execute_batch(include_str!("../migrations/002.sql"))?;
@@ -128,7 +141,10 @@ pub fn open(root: &Path) -> Result<Library> {
         if version < 3 {
             tx.execute_batch(include_str!("../migrations/003.sql"))?;
         }
-        migrate_org(&tx)?;
+        if version < 4 {
+            migrate_org(&tx)?;
+        }
+        crate::discovery::install(&tx)?;
         tx.commit()?;
     }
     crate::storage::recover(root, &db)?;
@@ -160,7 +176,7 @@ pub fn writer(root: &Path) -> Result<Connection> {
     let id: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(
-        id == 1145130289 && matches!(version, 1..=4),
+        id == 1145130289 && matches!(version, 1..=5),
         "Unsupported catalog"
     );
     configure(&db)?;
