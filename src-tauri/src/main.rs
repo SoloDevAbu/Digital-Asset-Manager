@@ -363,6 +363,9 @@ fn main() {
             #[cfg(feature = "bench-ui")]
             if std::env::var_os("DAM_SEARCH_BENCH").is_some() {
                 window.eval("window.__searchBench=true").unwrap();
+                if std::env::var("DAM_SEARCH_BENCH").as_deref() == Ok("soak") {
+                    window.eval("window.__searchSoak=true").unwrap();
+                }
                 if std::env::var_os("DAM_MAPPED").is_some() {
                     window.eval("window.__mapped=true").unwrap();
                 }

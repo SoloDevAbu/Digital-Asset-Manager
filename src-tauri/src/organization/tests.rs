@@ -251,8 +251,22 @@ fn organization_benchmark() -> Result<()> {
  INSERT INTO folders(id,name,parent,rank,expanded) SELECT id,'Group '||id,CASE WHEN id>100 THEN (id-1)/100 END,id,1 FROM assets WHERE id<=10000;
  INSERT INTO collections(id,name,parent,rank,expanded) SELECT id,name,parent,rank,expanded FROM folders;
  INSERT INTO tags(id,name,normalized) SELECT id,'Keyword '||id,'keyword '||id FROM assets WHERE id<=50000;
- INSERT INTO asset_tags SELECT id,(id+i*997)%50000+1 FROM assets CROSS JOIN (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4);
- COMMIT;")?;
+ INSERT INTO asset_tags SELECT id,(id+i*997)%50000+1 FROM assets CROSS JOIN (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4);")?;
+        // The fixture bypasses the normal organization writer. Finish the
+        // 20,000 destination index updates here, before timing tag assignment.
+        let index_start = Instant::now();
+        crate::discovery::flush(&lib.db)?;
+        lib.db.execute_batch("COMMIT;")?;
+        println!(
+            "Destination index for {n} assets {:?}",
+            index_start.elapsed()
+        );
+        assert_eq!(
+            lib.db
+                .query_row("SELECT count(*) FROM places", [], |row| row
+                    .get::<_, i64>(0))?,
+            20_000
+        );
         let mut elapsed;
         for kind in ["folder", "collection", "tag"] {
             let mut times = vec![];

@@ -177,7 +177,11 @@
         p95: a[Math.ceil(a.length * 0.95) - 1],
       };
     };
-    for (let i = 0; i < 12; i++) {
+    // Mark equal blocks in one live WebView so the process sampler can
+    // distinguish cache warmup from continued growth across hundreds of searches.
+    const rounds = window.__searchSoak ? 60 : 12;
+    for (let i = 0; i < rounds; i++) {
+      if (i > 0 && i % 12 === 0) await mark("typing-" + (i / 12 + 1));
       toolbar().focus();
       const t = performance.now();
       typeSearch("tag:nat");
