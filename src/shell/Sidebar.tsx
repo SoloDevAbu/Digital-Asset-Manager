@@ -1,6 +1,9 @@
 import {
   ChevronDown,
   Clock3,
+  Eye,
+  Inbox,
+  Star,
   Database,
   Folder,
   FolderOpen,
@@ -17,7 +20,8 @@ import {
 } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { count, sections, type Library } from "../library/types";
-import { Icon, Menu, Section } from "./controls";
+import { Trees, UndoButtons } from "../organization/Tree";
+import { Icon, Menu } from "./controls";
 
 export type Action = "create" | "open" | "close" | "restore";
 export function LibraryMenu({
@@ -104,8 +108,6 @@ export function Sidebar({
   toggle: () => void;
   action: (a: Action) => void;
 }) {
-  const folders = lib?.folders || [];
-  const tags = lib?.tags || [];
   return (
     <>
       <div className="brand" title="Digital Asset Manager">
@@ -118,7 +120,9 @@ export function Sidebar({
       <LibraryMenu lib={lib} settings={settings} action={action} />
       <nav>
         {Object.entries(sections).map(([id, title], i) => {
-          const I = [LayoutGrid, Clock3, Heart, Tag, Trash2][i];
+          const I = [LayoutGrid, Clock3, Eye, Heart, Inbox, Tag, Star, Trash2][
+            i
+          ];
           return (
             <button
               key={id}
@@ -132,42 +136,13 @@ export function Sidebar({
             </button>
           );
         })}
-        <Section name="Folders">
-          {folders.length ? (
-            folders.map(([id, name], i) => (
-              <button
-                key={id}
-                aria-current={scope === "folder:" + id ? "page" : undefined}
-                onClick={() => go("folder:" + id)}
-              >
-                <Folder className={"color c" + (i % 6)} fill="currentColor" />
-                <span>{name}</span>
-                <small>{count(lib?.counts["folder:" + id])}</small>
-              </button>
-            ))
-          ) : (
-            <p>No folders</p>
-          )}
-        </Section>
-        <Section name="Smart Folders" />
-        <Section name="Tags">
-          {tags.length ? (
-            tags.map(([id, name], i) => (
-              <button
-                key={id}
-                aria-current={scope === "tag:" + id ? "page" : undefined}
-                onClick={() => go("tag:" + id)}
-              >
-                <i className={"dot c" + (i % 6)} />
-                <span>{name}</span>
-                <small>{count(lib?.counts["tag:" + id])}</small>
-              </button>
-            ))
-          ) : (
-            <p>No tags</p>
-          )}
-        </Section>
-        <Section name="Moodboards" />
+        {lib && (
+          <Trees
+            key={lib.session}
+            tags={() => settings("tagManager")}
+            labels={() => settings("Color labels")}
+          />
+        )}
       </nav>
       <div className="bottom">
         <Icon
@@ -177,6 +152,7 @@ export function Sidebar({
         >
           Settings
         </Icon>
+        {lib && <UndoButtons />}
       </div>
     </>
   );

@@ -10,10 +10,12 @@ import {
 } from "../library/types";
 import type { Thumbs } from "../library/resources";
 import { Icon } from "../shell/controls";
+import { Fields } from "../organization/Fields";
 import { Preview } from "./Preview";
 
 export function Inspector({
   asset,
+  multiple,
   session,
   cache,
   close,
@@ -21,6 +23,7 @@ export function Inspector({
   revision,
 }: {
   asset?: Asset;
+  multiple?: boolean;
   session: number;
   cache: Thumbs;
   close: () => void;
@@ -31,7 +34,7 @@ export function Inspector({
   const [error, fail] = useState("");
   useEffect(() => {
     let alive = true;
-    if (asset)
+    if (asset && !multiple)
       invoke<Detail>("detail", { session, id: asset.id })
         .then((result) => {
           if (alive) set(result);
@@ -49,7 +52,11 @@ export function Inspector({
         Inspector
         <Icon icon={X} label="Close inspector" onClick={close} />
       </div>
-      {!asset ? (
+      {multiple ? (
+        <div className="details">
+          <Fields />
+        </div>
+      ) : !asset ? (
         <div className="empty">
           <MousePointer2 />
           <p>Select an asset to see its details.</p>
@@ -98,6 +105,7 @@ export function Inspector({
                     </button>
                   ))}
                 </div>
+                {!asset.trashed && <Fields />}
                 <section>
                   <h3>File details</h3>
                   <dl>
@@ -153,22 +161,6 @@ export function Inspector({
                       <code>{data.digest}</code>
                     </details>
                   )}
-                </section>
-                <section>
-                  <h3>Tags</h3>
-                  {data.tags.length ? (
-                    data.tags.map((tag) => (
-                      <span className="tag" key={tag}>
-                        {tag}
-                      </span>
-                    ))
-                  ) : (
-                    <p>Untagged</p>
-                  )}
-                </section>
-                <section>
-                  <h3>Color palette</h3>
-                  <p aria-disabled>Color extraction coming later</p>
                 </section>
                 <section>
                   <h3>Description</h3>

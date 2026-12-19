@@ -36,6 +36,9 @@ export class Lru<K, V> {
       this.weight -= this.cost(item);
     }
   }
+  entries() {
+    return this.values.values();
+  }
   clear() {
     if (this.release) this.values.forEach(this.release);
     this.values.clear();
@@ -54,6 +57,18 @@ export class Pages {
   requests = 0;
   item = (index: number) =>
     this.cache.peek(Math.floor(index / PAGE))?.items[index % PAGE];
+  patch(
+    id: number,
+    changes: Partial<import("./types").Asset>,
+    revision: number,
+  ) {
+    this.revision = revision;
+    for (const page of this.cache.entries()) {
+      page.revision = revision;
+      const i = page.items.findIndex((x) => x.id === id);
+      if (i >= 0) page.items[i] = { ...page.items[i], ...changes };
+    }
+  }
   invalidate() {
     this.pinned = undefined;
     this.fresh = new WeakSet<Page>();

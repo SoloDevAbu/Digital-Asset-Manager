@@ -35,7 +35,7 @@ interface Props {
   open: boolean;
   direct?: string;
   close: () => void;
-  update: (l: Library) => void;
+  update: (l: Library, destinationKind?: string) => void;
   locate: (id: number) => void;
   fail: (msg: string) => void;
 }
@@ -54,6 +54,7 @@ export function Imports({
   const [drop, hover] = useState(false);
   const [pending, wait] = useState(false);
   const [stopping, stop] = useState(false);
+  const previousDestination = useRef<[string, number] | undefined>(undefined);
   const started = useRef(0);
   const current = useRef(update);
   current.current = update;
@@ -64,11 +65,13 @@ export function Imports({
     : 0;
   const left = report ? Math.max(0, report.discovered - processed) : 0;
   const elapsed = (Date.now() - started.current) / 1000;
-  async function start(mode: string) {
+  async function start(mode: string, destination?: [string, number]) {
     if (active.current) {
       minimize(false);
       return;
     }
+    if (mode === "retry") destination = previousDestination.current;
+    else previousDestination.current = destination;
     active.current = true;
     close();
     wait(true);
@@ -80,7 +83,7 @@ export function Imports({
         if (!started.current) started.current = Date.now();
         set(info);
         wait(false);
-        if (lib) current.current(lib);
+        if (lib) current.current(lib, destination?.[0]);
       };
       started.current = 0;
       progress.onmessage = apply;
@@ -89,6 +92,7 @@ export function Imports({
         mode,
         workers,
         progress,
+        destination,
       });
       if (final) {
         apply(final);
@@ -122,11 +126,47 @@ export function Imports({
       ).__TAURI_INTERNALS__.transformCallback
     )
       return;
-    const subscription = listen<string>("library-drop", ({ payload }) => {
-      hover(payload === "enter");
-      if (payload === "drop") void run.current("drop");
-    });
+    let target: HTMLElement | null = null;
+    let frame = 0;
+    function mark(next: HTMLElement | null) {
+      if (target !== next) {
+        target?.removeAttribute("data-over");
+        target = next;
+        target?.setAttribute("data-over", "yes");
+      }
+    }
+    const subscription = listen<[string, { x: number; y: number } | null]>(
+      "library-drop",
+      ({ payload: [kind, pos] }) => {
+        cancelAnimationFrame(frame);
+        const updateTarget = () => {
+          const el =
+            pos &&
+            document
+              .elementFromPoint(
+                pos.x / window.devicePixelRatio,
+                pos.y / window.devicePixelRatio,
+              )
+              ?.closest<HTMLElement>(
+                '[data-drop="folder"],[data-drop="collection"]',
+              );
+          mark(el ?? null);
+          hover(kind === "enter" && !el);
+          if (kind === "drop") {
+            void run.current(
+              "drop",
+              el ? [el.dataset.drop!, Number(el.dataset.id)] : undefined,
+            );
+            mark(null);
+          }
+        };
+        if (kind === "enter") frame = requestAnimationFrame(updateTarget);
+        else updateTarget();
+      },
+    );
     return () => {
+      cancelAnimationFrame(frame);
+      mark(null);
       void subscription.then((unlisten) => unlisten());
     };
   }, [session]);

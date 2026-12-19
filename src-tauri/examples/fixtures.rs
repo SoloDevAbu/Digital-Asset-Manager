@@ -78,13 +78,19 @@ pub fn generate(target: &Path, count: usize, photos: bool) -> Result<()> {
     }
     let tx = lib.db.transaction()?;
     for (i, name) in TAGS.iter().enumerate() {
-        tx.execute("INSERT INTO tags VALUES(?,?)", params![i + 1, name])?;
+        tx.execute(
+            "INSERT INTO tags(id,name,normalized) VALUES(?1,?2,lower(?2))",
+            params![i + 1, name],
+        )?;
     }
     for (i, name) in ["Inspiration", "Photography", "Studio", "Materials"]
         .iter()
         .enumerate()
     {
-        tx.execute("INSERT INTO folders VALUES(?,?,NULL)", params![i + 1, name])?;
+        tx.execute(
+            "INSERT INTO folders(id,name,rank) VALUES(?1,?2,?1)",
+            params![i + 1, name],
+        )?;
     }
     let now: i64 = tx.query_row("SELECT unixepoch()", [], |r| r.get(0))?;
     {
@@ -131,16 +137,22 @@ pub fn generate(target: &Path, count: usize, photos: bool) -> Result<()> {
             meta.execute(params![id, description])?;
         }
     }
+    if std::env::var_os("DAM_ORG_FIXTURE").is_some() && count >= 100000 {
+        tx.execute_batch("INSERT INTO folders(id,name,parent,rank,expanded)
+       SELECT id,'Project '||id,CASE WHEN id>100 THEN 5+(id-101)/105 END,id,1 FROM assets WHERE id BETWEEN 5 AND 10000;
+       UPDATE folders SET expanded=1;
+       INSERT INTO collections(id,name,parent,rank,expanded) SELECT id,name,parent,rank,expanded FROM folders ORDER BY id;
+       INSERT INTO tags(id,name,normalized) SELECT id,'Keyword '||id,'keyword '||id FROM assets WHERE id BETWEEN 7 AND 50000;
+       INSERT INTO asset_tags SELECT id,7+(id+i*997)%49994 FROM assets CROSS JOIN (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4);")?;
+    }
     tx.execute_batch("
  INSERT INTO positions SELECT 'added',row_number() OVER (ORDER BY added DESC,id DESC)-1,id FROM assets WHERE trashed=0;
  INSERT INTO positions SELECT 'name',row_number() OVER (ORDER BY name COLLATE NOCASE,id)-1,id FROM assets WHERE trashed=0;
- INSERT INTO positions SELECT 'untagged',row_number() OVER (ORDER BY added DESC,id DESC)-1,id FROM assets WHERE trashed=0 AND NOT EXISTS(SELECT 1 FROM asset_tags WHERE asset=assets.id);
+ INSERT INTO positions SELECT 'untagged',pos,asset FROM positions p WHERE ordering='added' AND NOT EXISTS(SELECT 1 FROM asset_tags t WHERE t.asset=p.asset);
  UPDATE counts SET total=(SELECT count(*) FROM assets WHERE trashed=0) WHERE scope='all';
  UPDATE counts SET total=(SELECT count(*) FROM assets WHERE trashed=1) WHERE scope='trash';
  UPDATE counts SET total=(SELECT count(*) FROM positions WHERE ordering='untagged') WHERE scope='untagged';
- INSERT INTO counts SELECT 'folder:'||folder,count(*) FROM assets WHERE trashed=0 GROUP BY folder;
  INSERT INTO counts SELECT 'format:'||format,count(*) FROM assets WHERE trashed=0 GROUP BY format;
- INSERT INTO counts SELECT 'tag:'||tag,count(*) FROM asset_tags JOIN assets ON id=asset WHERE trashed=0 GROUP BY tag;
  INSERT INTO search(rowid,name,tags,description,asset)
  SELECT row_number() OVER (ORDER BY trashed,added DESC,a.id DESC),a.name,
  (SELECT group_concat(t.name,' ') FROM asset_tags at JOIN tags t ON t.id=at.tag WHERE at.asset=a.id),m.description,a.id

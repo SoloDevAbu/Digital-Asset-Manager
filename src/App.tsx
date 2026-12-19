@@ -9,7 +9,16 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import {
+  OrganizationContext,
+  selection,
+  type Request,
+} from "./organization/store";
+import { Gestures } from "./organization/Gestures";
+import { Breadcrumbs } from "./organization/Tree";
+import { TagManager } from "./organization/Tags";
+import "./organization/organization.css";
+import { invoke, isTauri, Channel } from "@tauri-apps/api/core";
 import {
   CircleCheck,
   Database,
@@ -85,8 +94,15 @@ function Details({
   picks,
   ...props
 }: { picks: Picks } & React.ComponentProps<typeof Inspector>) {
-  const { focus } = usePick(picks);
-  return <Inspector key={focus?.asset.id} asset={focus?.asset} {...props} />;
+  const { focus, count } = usePick(picks);
+  return (
+    <Inspector
+      key={count > 1 ? "many" : focus?.asset.id}
+      multiple={count > 1}
+      asset={focus?.asset}
+      {...props}
+    />
+  );
 }
 export function App() {
   const { prefs, change: save } = usePreferences();
@@ -114,6 +130,21 @@ export function App() {
     },
     [picks, prefs.order, prefs.direction, prefs.group, save],
   );
+  const [version, changed] = useState<Record<string, number>>({ all: 0 });
+  function invalidateOrganization(section?: string, summary = true) {
+    changed((previous): Record<string, number> => {
+      const next = (previous.latest ?? 0) + 1;
+      if (!section) return { all: next, latest: next };
+      return {
+        ...previous,
+        latest: next,
+        [section]: next,
+        ...(summary ? { summary: next } : {}),
+      };
+    });
+  }
+  const [progress, setProgress] = useState<number>();
+  const editing = useRef(false);
   const [revision, refresh] = useState(0);
   const [epoch, reset] = useState(0);
   const session = lib?.session || 0;
@@ -128,6 +159,8 @@ export function App() {
     [options, scope, prefs.order, prefs.direction, prefs.group],
   );
   const pages = useMemo(() => new Pages(session, query), [session, query]);
+  const currentPages = useRef(pages);
+  currentPages.current = pages;
   const cache = useMemo(
     () => new Thumbs(session, prefs.workers, prefs.disk, prefs.memory),
     [session, prefs.workers, prefs.disk, prefs.memory, epoch],
@@ -190,9 +223,110 @@ export function App() {
   function apply(result: Library) {
     setLib((old) => (old?.session === result.session ? result : old));
     pages.invalidate();
+    invalidateOrganization();
     refresh((n) => n + 1);
   }
+  async function edit(request: Request): Promise<boolean> {
+    if (!lib) return false;
+    if (editing.current) {
+      fail("An edit is still running. Try again when it finishes.");
+      return false;
+    }
+    fail("");
+    const pick = picks.read();
+    const { action, kind, value } = request;
+    const assign = action === "assign";
+    if (assign && !request.ids && !request.selection) {
+      if (!pick.count) return false;
+      request = { ...request, ...selection({ pages, picks }) };
+    }
+    editing.current = true;
+    const timer = window.setTimeout(() => setProgress(0), 300);
+    const real =
+      "transformCallback" in
+      ((window as Window & { __TAURI_INTERNALS__?: object })
+        .__TAURI_INTERNALS__ || {});
+    const channel = real ? new Channel<number>() : undefined;
+    if (channel)
+      channel.onmessage = (n) =>
+        setProgress((x) => (x === undefined ? undefined : n));
+    try {
+      const result = await invoke<Library>("organize", {
+        session,
+        request,
+        progress: channel,
+      });
+      if (!result || currentPages.current.session !== session) return false;
+      setLib(result);
+      invalidateOrganization(
+        kind ? String(kind) : undefined,
+        !["expand", "expandAll", "nested"].includes(String(action)),
+      );
+      if (["expand", "expandAll", "nested"].includes(String(action)))
+        return true;
+      const current = currentPages.current;
+      const q = current.query;
+      const stable =
+        q.scope === "all" &&
+        !q.text &&
+        !["favorite", "stars"].includes(q.order);
+      const direct = (request.ids as number[] | undefined)?.[0];
+      const simple =
+        stable &&
+        current === pages &&
+        (pick.count <= 1 ||
+          pick.revision === (result.revision ?? 0) - 1 ||
+          !real);
+      const patch =
+        kind === "favorite"
+          ? { favorite: value === 2 ? !pick.focus?.asset.favorite : !!value }
+          : kind === "rating"
+            ? { stars: Number(value) }
+            : kind === "label"
+              ? { label: Number(value) || null }
+              : {};
+      if (simple && direct !== undefined && value !== 2) {
+        current.patch(direct, patch, result.revision || current.revision);
+      } else if (
+        !assign ||
+        !simple ||
+        ["rating", "favorite", "label"].includes(String(kind))
+      )
+        current.invalidate();
+      else current.revision = result.revision || current.revision;
+      if (picks.read() === pick && pick.count) {
+        if (simple) {
+          const focus = pick.focus;
+          picks.set(
+            pick.spans,
+            result.revision || pick.revision,
+            focus && (direct === undefined || focus.asset.id === direct)
+              ? { ...focus, asset: { ...focus.asset, ...patch } }
+              : focus,
+            pick.anchor,
+          );
+        } else picks.clear();
+      }
+      refresh((n) => n + 1);
+      return true;
+    } catch (e) {
+      fail(String(e));
+      return false;
+    } finally {
+      editing.current = false;
+      clearTimeout(timer);
+      setProgress(undefined);
+    }
+  }
   async function manage(action: string, confirm = false) {
+    if (action === "favorite" || action === "unfavorite") {
+      await edit({
+        action: "assign",
+        kind: "favorite",
+        value: action === "favorite" ? 1 : 0,
+      });
+      return;
+    }
     const { focus, spans, count, revision } = picks.read();
     const single = count === 1 && focus;
     try {
@@ -222,32 +356,13 @@ export function App() {
       }
     }
   }
-  const update: Update = async (id, changes) => {
-    try {
-      const result = await invoke<Library>("update", {
-        session,
-        id,
-        ...changes,
-      });
-      setLib((prev) => (prev?.session === session ? result : prev));
-      if (changes.favorite !== undefined) pages.invalidate();
-      const old = picks.read();
-      if (
-        changes.favorite !== undefined &&
-        (scope === "favorites" || query.order === "favorite" || old.count > 1)
-      )
-        picks.clear();
-      else if (old.focus?.asset.id === id)
-        picks.set(
-          old.spans,
-          old.revision,
-          { ...old.focus, asset: { ...old.focus.asset, ...changes } },
-          old.anchor,
-        );
-      refresh((n) => n + 1);
-    } catch (err) {
-      fail(String(err));
-    }
+  const update: Update = (id, changes) => {
+    void edit({
+      action: "assign",
+      ids: [id],
+      kind: changes.favorite === undefined ? "rating" : "favorite",
+      value: changes.stars ?? Number(changes.favorite),
+    });
   };
   useEffect(() => {
     function key(e: KeyboardEvent) {
@@ -264,6 +379,35 @@ export function App() {
           "input,textarea,select,[contenteditable=true]",
         )
       ) {
+        if (lib && !e.altKey) {
+          const letter = e.key.toLowerCase();
+          if (
+            (e.metaKey || e.ctrlKey) &&
+            (letter === "z" || (letter === "y" && e.ctrlKey))
+          ) {
+            e.preventDefault();
+            const redo = e.shiftKey || letter === "y";
+            if (redo ? lib.redo : lib.undo)
+              void edit({ action: redo ? "redo" : "undo" });
+            return;
+          }
+          if (
+            !e.metaKey &&
+            !e.ctrlKey &&
+            !e.shiftKey &&
+            picks.read().count &&
+            scope !== "trash" &&
+            /^[0-5f]$/.test(letter)
+          ) {
+            e.preventDefault();
+            void edit({
+              action: "assign",
+              kind: letter === "f" ? "favorite" : "rating",
+              value: letter === "f" ? 2 : Number(letter),
+            });
+            return;
+          }
+        }
         if ((e.metaKey || e.ctrlKey) && /^[1-4]$/.test(e.key)) {
           e.preventDefault();
           change({ mode: modes[+e.key - 1] });
@@ -312,195 +456,241 @@ export function App() {
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [prefs, dialog, pages]);
-  const group = scope.startsWith("tag:") ? lib?.tags : lib?.folders;
+  }, [prefs, dialog, pages, lib]);
   const title =
-    (scope.startsWith("asset:") ? "Existing asset" : sections[scope]) ||
-    group?.find(([id]) => scope.endsWith(":" + id))?.[1] ||
-    "Assets";
+    sections[scope] ||
+    (scope.startsWith("asset:")
+      ? "Existing asset"
+      : scope.startsWith("rating:")
+        ? scope.split(":")[1] + " stars"
+        : scope.startsWith("tag:")
+          ? "Tag"
+          : scope.startsWith("collection:")
+            ? "Collection"
+            : scope.startsWith("label:")
+              ? "Color label"
+              : "Folder");
   return (
-    <div
-      className="app"
-      style={
-        {
-          "--left": prefs.left + "px",
-          "--right": prefs.right + "px",
-        } as React.CSSProperties
+    <OrganizationContext.Provider
+      value={
+        lib
+          ? { lib, go, pages, picks, cache, edit, scope, version, fail, error }
+          : null
       }
     >
-      <div className="workspace">
-        {prefs.sidebar && (
-          <aside className="sidebar">
-            <Sidebar
+      {lib && (
+        <Gestures
+          key={session}
+          viewed={(n) =>
+            setLib((old) =>
+              old?.session === session && old.counts.viewed !== n
+                ? { ...old, counts: { ...old.counts, viewed: n } }
+                : old,
+            )
+          }
+        />
+      )}
+      {progress !== undefined && (
+        <div className="org-progress" role="status">
+          Updating library… {progress}%{" "}
+          <button onClick={() => invoke("cancel_edit", { session })}>
+            Cancel
+          </button>
+        </div>
+      )}
+      <div
+        className="app"
+        style={
+          {
+            ...Object.fromEntries(
+              (lib?.labels || []).map(([id, , c]) => ["--label-" + id, c]),
+            ),
+            "--left": prefs.left + "px",
+            "--right": prefs.right + "px",
+          } as React.CSSProperties
+        }
+      >
+        <div className="workspace">
+          {prefs.sidebar && (
+            <aside className="sidebar">
+              <Sidebar
+                lib={lib}
+                scope={scope}
+                go={go}
+                settings={setDialog}
+                toggle={() => change({ sidebar: false })}
+                action={action}
+              />
+              <Handle side="left" prefs={prefs} change={change} />
+            </aside>
+          )}
+          <main>
+            <Toolbar
+              onImport={() => setDialog("import")}
+              title={title}
               lib={lib}
-              scope={scope}
-              go={go}
+              query={query}
+              filter={filter}
+              search={search}
+              text={text}
+              type={type}
+              back={history.index ? () => go("", history.index - 1) : undefined}
+              forward={
+                history.index < history.list.length - 1
+                  ? () => go("", history.index + 1)
+                  : undefined
+              }
+              prefs={prefs}
+              change={change}
               settings={setDialog}
-              toggle={() => change({ sidebar: false })}
               action={action}
             />
-            <Handle side="left" prefs={prefs} change={change} />
-          </aside>
-        )}
-        <main>
-          <Toolbar
-            onImport={() => setDialog("import")}
-            title={title}
-            lib={lib}
-            query={query}
-            filter={filter}
-            search={search}
-            text={text}
-            type={type}
-            back={history.index ? () => go("", history.index - 1) : undefined}
-            forward={
-              history.index < history.list.length - 1
-                ? () => go("", history.index + 1)
-                : undefined
-            }
-            prefs={prefs}
-            change={change}
-            settings={setDialog}
-            action={action}
-          />
-          {error && (
-            <div role="alert">
-              {error}
-              <Icon label="Dismiss error" icon={X} onClick={() => fail("")} />
-            </div>
-          )}
-          <div className="content">
-            {busy ? (
-              <div className="empty">
-                <LoaderCircle />
-                Opening library…
-              </div>
-            ) : lib ? (
-              <Grid
-                liveTotal={lib.counts.all}
-                picks={picks}
-                prefs={prefs}
-                change={change}
-                act={manage}
-                update={update}
-                directImport={setDialog}
-                onImport={() => setDialog("import")}
-                key={JSON.stringify([session, query])}
-                pages={pages}
-                cache={cache}
-                total={total}
-                setTotal={setTotal}
-                revision={revision}
-              />
-            ) : (
-              <div className="empty welcome">
-                <div className="illustration">
-                  <Images size={38} />
-                </div>
-                <h2>Welcome to Asset Manager</h2>
-                <p>
-                  {isTauri()
-                    ? "Create a local library or open an existing one."
-                    : "Open the desktop app to manage local libraries."}
-                </p>
-                <div>
-                  <Button
-                    disabled={!isTauri()}
-                    onClick={() => action("create")}
-                  >
-                    <FolderPlus />
-                    New library
-                  </Button>
-                  <button
-                    className="secondary"
-                    disabled={!isTauri()}
-                    onClick={() => action("open")}
-                  >
-                    <FolderOpen />
-                    Open library
-                  </button>
-                </div>
+            {lib && <Breadcrumbs />}
+            {error && (
+              <div role="alert">
+                {error}
+                <Icon label="Dismiss error" icon={X} onClick={() => fail("")} />
               </div>
             )}
-            {lib && prefs.inspector && (
-              <aside className="inspector">
-                <Handle side="right" prefs={prefs} change={change} />
-                <Details
+            <div className="content">
+              {busy ? (
+                <div className="empty">
+                  <LoaderCircle />
+                  Opening library…
+                </div>
+              ) : lib ? (
+                <Grid
+                  liveTotal={lib.counts.all}
                   picks={picks}
-                  key={session}
-                  session={session}
-                  cache={cache}
-                  close={() => change({ inspector: false })}
+                  prefs={prefs}
+                  change={change}
+                  act={manage}
                   update={update}
+                  directImport={setDialog}
+                  onImport={() => setDialog("import")}
+                  key={JSON.stringify([session, query])}
+                  pages={pages}
+                  cache={cache}
+                  total={total}
+                  setTotal={setTotal}
                   revision={revision}
                 />
-              </aside>
-            )}
-          </div>
-        </main>
-      </div>
-      {lib && (
-        <>
-          <Actions
-            key={session + ":" + scope}
-            picks={picks}
-            trash={scope === "trash"}
-            trashCount={lib.counts.trash}
-            act={manage}
-          />
-          <Imports
-            key={session}
-            session={session}
-            workers={prefs.workers}
-            open={dialog === "import"}
-            direct={["files", "folders"].includes(dialog) ? dialog : undefined}
-            close={() => setDialog("")}
-            update={(result) => {
-              if (pages.pinned !== undefined)
-                setLib((old) =>
-                  old?.session === result.session ? result : old,
-                );
-              else {
-                picks.clear();
-                apply(result);
+              ) : (
+                <div className="empty welcome">
+                  <div className="illustration">
+                    <Images size={38} />
+                  </div>
+                  <h2>Welcome to Asset Manager</h2>
+                  <p>
+                    {isTauri()
+                      ? "Create a local library or open an existing one."
+                      : "Open the desktop app to manage local libraries."}
+                  </p>
+                  <div>
+                    <Button
+                      disabled={!isTauri()}
+                      onClick={() => action("create")}
+                    >
+                      <FolderPlus />
+                      New library
+                    </Button>
+                    <button
+                      className="secondary"
+                      disabled={!isTauri()}
+                      onClick={() => action("open")}
+                    >
+                      <FolderOpen />
+                      Open library
+                    </button>
+                  </div>
+                </div>
+              )}
+              {lib && prefs.inspector && (
+                <aside className="inspector">
+                  <Handle side="right" prefs={prefs} change={change} />
+                  <Details
+                    picks={picks}
+                    key={session}
+                    session={session}
+                    cache={cache}
+                    close={() => change({ inspector: false })}
+                    update={update}
+                    revision={revision}
+                  />
+                </aside>
+              )}
+            </div>
+          </main>
+        </div>
+        {lib && (
+          <>
+            <Actions
+              key={session + ":" + scope}
+              picks={picks}
+              trash={scope === "trash"}
+              trashCount={lib.counts.trash}
+              act={manage}
+            />
+            <Imports
+              key={session}
+              session={session}
+              workers={prefs.workers}
+              open={dialog === "import"}
+              direct={
+                ["files", "folders"].includes(dialog) ? dialog : undefined
               }
-            }}
-            locate={(id) => go("asset:" + id)}
-            fail={fail}
+              close={() => setDialog("")}
+              update={(result, destinationKind) => {
+                if (pages.pinned !== undefined) {
+                  setLib((old) =>
+                    old?.session === result.session ? result : old,
+                  );
+                  if (destinationKind)
+                    invalidateOrganization(destinationKind, false);
+                } else {
+                  picks.clear();
+                  apply(result);
+                }
+              }}
+              locate={(id) => go("asset:" + id)}
+              fail={fail}
+            />
+          </>
+        )}
+        <footer>
+          <span>
+            <Database />
+            {count(lib?.counts.all)} assets
+          </span>
+          <Count picks={picks} />
+          <span className="path" title={lib?.path}>
+            {lib?.path || "No library open"}
+          </span>
+          <div className="spacer" />
+          <Activity cache={cache} />
+          <span>{prefs[sizing(prefs).key]} px</span>
+        </footer>
+        {dialog === "tagManager" && lib ? (
+          <TagManager close={() => setDialog("")} />
+        ) : dialog === "create" ? (
+          <Create
+            create={(name) => action("create", name)}
+            close={() => setDialog("")}
           />
-        </>
-      )}
-      <footer>
-        <span>
-          <Database />
-          {count(lib?.counts.all)} assets
-        </span>
-        <Count picks={picks} />
-        <span className="path" title={lib?.path}>
-          {lib?.path || "No library open"}
-        </span>
-        <div className="spacer" />
-        <Activity cache={cache} />
-        <span>{prefs[sizing(prefs).key]} px</span>
-      </footer>
-      {dialog === "create" ? (
-        <Create
-          create={(name) => action("create", name)}
-          close={() => setDialog("")}
-        />
-      ) : (
-        dialog &&
-        !["import", "files", "folders"].includes(dialog) && (
-          <Settings
-            tab={dialog}
-            setTab={setDialog}
-            prefs={prefs}
-            change={change}
-            lib={lib}
-            resetCache={() => reset((n) => n + 1)}
-          />
-        )
-      )}
-    </div>
+        ) : (
+          dialog &&
+          !["import", "files", "folders"].includes(dialog) && (
+            <Settings
+              tab={dialog}
+              setTab={setDialog}
+              prefs={prefs}
+              change={change}
+              lib={lib}
+              resetCache={() => reset((n) => n + 1)}
+            />
+          )
+        )}
+      </div>
+    </OrganizationContext.Provider>
   );
 }

@@ -40,6 +40,7 @@ pub fn commit(
     db: &mut Connection,
     batch: &mut Vec<(PathBuf, Prepared)>,
     report: &mut Report,
+    destination: Option<&(String, i64)>,
 ) -> Result<()> {
     if batch.is_empty() {
         return Ok(());
@@ -89,6 +90,14 @@ pub fn commit(
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     for (id, file) in &saved {
         insert(&tx, *id, file)?;
+        if let Some((kind, target)) = destination {
+            let sql = match kind.as_str() {
+                "folder" => "UPDATE assets SET folder=?1 WHERE id=?2",
+                "collection" => "INSERT INTO asset_collections VALUES(?2,?1)",
+                _ => anyhow::bail!("Unknown import destination"),
+            };
+            tx.prepare_cached(sql)?.execute(params![target, id])?;
+        }
     }
     tx.execute("UPDATE sequence SET last_id=?, revision=revision+1", [next])?;
     tx.execute(

@@ -23,7 +23,7 @@ export const sortBy = (prefs: Preferences, order: Order) => ({
     ? prefs.direction === "asc"
       ? "desc"
       : "asc"
-    : ["added", "modified", "bytes", "favorite"].includes(order)
+    : ["added", "modified", "bytes", "favorite", "stars"].includes(order)
       ? "desc"
       : "asc") as Preferences["direction"],
 });
@@ -130,6 +130,7 @@ export function ViewOptions({ prefs: p, change }: Options) {
           ["names", "Filenames"],
           ["meta", "Metadata"],
           ["badges", "Format badges"],
+          ["ratings", "Show ratings"],
         ] as const
       ).map(([k, s]) => (
         <label key={k}>

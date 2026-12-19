@@ -10,8 +10,10 @@ pub struct Info {
     pub path: String,
     pub created: i64,
     pub counts: BTreeMap<String, i64>,
-    pub folders: Vec<(i64, String)>,
-    pub tags: Vec<(i64, String)>,
+    pub labels: Vec<(i64, String, String, i64)>,
+    pub undo: bool,
+    pub redo: bool,
+    pub revision: i64,
     pub formats: Vec<String>,
     pub session: u64,
     pub cache_bytes: i64,
@@ -40,6 +42,8 @@ pub struct Asset {
     pub modified: i64,
     pub preview: Option<i64>,
     pub favorite: bool,
+    pub stars: i64,
+    pub label: Option<i64>,
     pub trashed: bool,
 }
 #[derive(Serialize)]
@@ -75,6 +79,18 @@ pub struct View {
     ids: Vec<i64>,
     groups: Vec<(String, usize)>,
 }
+impl View {
+    #[allow(dead_code)]
+    pub fn stable_after_organization(&self) -> bool {
+        self.query.scope == "all"
+            && self.query.text.is_empty()
+            && !matches!(self.query.order.as_str(), "favorite" | "stars")
+    }
+    #[allow(dead_code)]
+    pub fn is_history(&self) -> bool {
+        self.query.scope == "viewed"
+    }
+}
 impl Query {
     fn standard(&self) -> bool {
         self.group.is_empty()
@@ -92,6 +108,7 @@ impl Query {
             "height" => "height",
             "format" => "format",
             "ratio" => "(1.0*width/nullif(height,0))",
+            "stars" => "coalesce((SELECT stars FROM ratings WHERE asset=assets.id),0)",
             "favorite" => "EXISTS(SELECT 1 FROM favorites WHERE asset=assets.id)",
             _ => bail!("Unknown sort column"),
         };
@@ -141,11 +158,14 @@ impl Library {
                 |r| r.get(0),
             )?,
         );
-        let pairs = |sql: &str| -> rusqlite::Result<Vec<(i64, String)>> {
-            db.prepare(sql)?
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect()
-        };
+        counts.insert(
+            "viewed".into(),
+            db.query_row(
+                "SELECT count(*) FROM viewed v CROSS JOIN assets a ON a.id=v.asset WHERE trashed=0",
+                [],
+                |r| r.get(0),
+            )?,
+        );
         let formats = counts
             .iter()
             .filter(|(_, n)| **n > 0)
@@ -158,8 +178,21 @@ impl Library {
             session,
             path: self.root.to_string_lossy().into_owned(),
 
-            folders: pairs("SELECT id,name FROM folders ORDER BY name LIMIT 100")?,
-            tags: pairs("SELECT id,name FROM tags ORDER BY name LIMIT 100")?,
+            labels: db
+                .prepare_cached("SELECT id,name,color,uses FROM labels ORDER BY id")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<rusqlite::Result<_>>()?,
+            undo: db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM edits WHERE applied=1)",
+                [],
+                |r| r.get(0),
+            )?,
+            redo: db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM edits WHERE applied=0)",
+                [],
+                |r| r.get(0),
+            )?,
+            revision: db.query_row("SELECT revision FROM sequence", [], |r| r.get(0))?,
             formats,
             cache_bytes: db.query_row("SELECT bytes FROM cache_usage", [], |r| r.get(0))?,
             original_bytes: *counts.get("bytes").unwrap_or(&0),
@@ -189,6 +222,19 @@ impl Library {
             "trashed=0"
         }];
         match q.scope.as_str() {
+            "unorganized"=>conditions.push("folder IS NULL AND NOT EXISTS(SELECT 1 FROM asset_collections WHERE asset=assets.id)"),
+            "unrated"=>conditions.push("id NOT IN (SELECT asset FROM ratings)"),
+            "viewed"=>conditions.push("id IN (SELECT asset FROM viewed)"),
+            s if s.starts_with("collection:") || s.starts_with("label:") || s.starts_with("rating:") || s.starts_with("nested:")=>{
+                let(kind,id)=s.split_once(':').unwrap();
+                args.push(id.parse::<i64>()?.to_string());
+                conditions.push(match kind{
+                    "collection"=>"id IN (SELECT asset FROM asset_collections WHERE collection=?)",
+                    "label"=>"id IN (SELECT asset FROM asset_labels WHERE label=?)",
+                    "rating"=>"id IN (SELECT asset FROM ratings WHERE stars=?)",
+                    _=>"folder IN (WITH RECURSIVE tree(id) AS (SELECT id FROM folders WHERE id=? UNION SELECT f.id FROM folders f JOIN tree ON f.parent=tree.id) SELECT id FROM tree)"
+                })
+            }
             "favorites" => conditions.push("id IN (SELECT asset FROM favorites)"),
             "untagged" => {
                 conditions.push("id IN (SELECT asset FROM positions WHERE ordering='untagged')")
@@ -236,7 +282,11 @@ impl Library {
             });
             args.push(terms.join(" AND "));
         }
-        let ordering = q.sort()?;
+        let ordering = if q.scope == "viewed" && q.order == "added" && q.group.is_empty() {
+            "(SELECT stamp FROM viewed WHERE asset=assets.id) DESC,id DESC".into()
+        } else {
+            q.sort()?
+        };
         // Keep the index scan ordered. A second SQL sort of a large result
         // for coarse buckets is much more expensive than a stable partition.
         let sizes = q.group == "bytes" && matches!(q.order.as_str(), "name" | "bytes");
@@ -413,8 +463,8 @@ impl Library {
             "CROSS JOIN assets a ON a.id=j.value"
         };
         let mut stmt = self.db.prepare_cached(&format!(
-            "SELECT a.id,a.name,a.format,a.width,a.height,a.bytes,a.preview,f.asset IS NOT NULL,a.trashed,a.added,a.modified
- FROM json_each(?) j {join} LEFT JOIN favorites f ON f.asset=a.id ORDER BY j.key"
+            "SELECT a.id,a.name,a.format,a.width,a.height,a.bytes,a.preview,f.asset IS NOT NULL,a.trashed,a.added,a.modified,coalesce(r.stars,0),l.label
+ FROM json_each(?) j {join} LEFT JOIN ratings r ON r.asset=a.id LEFT JOIN asset_labels l ON l.asset=a.id LEFT JOIN favorites f ON f.asset=a.id ORDER BY j.key"
         ))?;
         let items = stmt
             .query_map([serde_json::to_string(&ids)?], |r| {
@@ -430,6 +480,8 @@ impl Library {
                     trashed: r.get(8)?,
                     added: r.get(9)?,
                     modified: r.get(10)?,
+                    stars: r.get(11)?,
+                    label: r.get(12)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -466,6 +518,10 @@ impl Library {
 
     pub fn update(&mut self, id: i64, favorite: Option<bool>, stars: Option<u8>) -> Result<()> {
         let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM edits", [])?;
+        if stars.is_some() {
+            tx.execute("UPDATE sequence SET revision=revision+1", [])?;
+        }
         if let Some(on) = favorite {
             tx.execute("UPDATE sequence SET revision=revision+1", [])?;
             tx.execute(
@@ -481,7 +537,7 @@ impl Library {
             if n == 0 {
                 tx.execute("DELETE FROM ratings WHERE asset=?", [id])?;
             } else {
-                tx.execute("INSERT OR REPLACE INTO ratings VALUES(?,?)", params![id, n])?;
+                tx.execute("INSERT INTO ratings VALUES(?,?) ON CONFLICT(asset) DO UPDATE SET stars=excluded.stars", params![id, n])?;
             }
         }
         tx.commit()?;
@@ -542,11 +598,13 @@ impl Library {
             for (start, end) in ranges {
                 let slice = &view.ids[start..end];
                 if q.ranked() {
-                    let mut lookup = self.db.prepare_cached(
-                        "SELECT asset FROM positions WHERE ordering='added' AND pos=?",
-                    )?;
-                    for rank in slice {
-                        result.push(lookup.query_row([rank], |r| r.get(0))?);
+                    let mut lookup = self.db.prepare_cached("SELECT p.asset FROM json_each(?) j CROSS JOIN positions p ON p.ordering='added' AND p.pos=j.value ORDER BY j.key")?;
+                    for ranks in slice.chunks(2048) {
+                        let rows = lookup
+                            .query_map([serde_json::to_string(ranks)?], |r| r.get::<_, i64>(0))?
+                            .collect::<rusqlite::Result<Vec<_>>>()?;
+                        ensure!(rows.len() == ranks.len(), "Missing selection");
+                        result.extend(rows);
                     }
                 } else {
                     result.extend_from_slice(slice);

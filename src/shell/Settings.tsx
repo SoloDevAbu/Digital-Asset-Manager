@@ -1,8 +1,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useState, type ReactNode } from "react";
+import { OrganizationContext } from "../organization/store";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import {
   Settings2,
   Sun,
+  Palette,
   Database,
   Gauge,
   HardDrive,
@@ -11,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+import { LabelSettings } from "../organization/Tags";
 import { Icon } from "./controls";
 import { shortcuts } from "./shortcuts";
 import { size, count, date, type Library } from "../library/types";
@@ -26,6 +29,7 @@ export function Modal({
   close: () => void;
   children: ReactNode;
 }) {
+  const org = useContext(OrganizationContext);
   return (
     <Dialog.Root
       open
@@ -40,6 +44,16 @@ export function Modal({
             <Dialog.Title>{title}</Dialog.Title>
             <Icon icon={X} label="Dismiss" onClick={close} />
           </div>
+          {org?.error && (
+            <div role="alert">
+              {org.error}
+              <Icon
+                label="Dismiss error"
+                icon={X}
+                onClick={() => org.fail("")}
+              />
+            </div>
+          )}
           {children}
         </Dialog.Content>
       </Dialog.Portal>
@@ -89,6 +103,7 @@ const tabs = [
   "Storage and Cache",
   "Keyboard Shortcuts",
   "About",
+  "Color labels",
 ];
 export function Settings({
   tab,
@@ -173,7 +188,16 @@ export function Settings({
               key={t}
               label={t}
               icon={
-                [Settings2, Sun, Database, Gauge, HardDrive, Keyboard, Info][i]
+                [
+                  Settings2,
+                  Sun,
+                  Database,
+                  Gauge,
+                  HardDrive,
+                  Keyboard,
+                  Info,
+                  Palette,
+                ][i]
               }
               aria-current={t === tab ? "page" : undefined}
               onClick={() => setTab(t)}
@@ -184,6 +208,8 @@ export function Settings({
         </aside>
         <section>
           <h2>{tab}</h2>
+          {tab === "Color labels" &&
+            (lib ? <LabelSettings /> : <p>Open a library to manage labels.</p>)}
           {tab === "General" &&
             toggle("reopen", "Reopen last library on startup")}
           {tab === "Appearance" && (

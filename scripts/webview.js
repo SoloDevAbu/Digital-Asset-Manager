@@ -41,6 +41,84 @@
     );
   };
   const modes = ["Grid", "Masonry", "List", "Gallery"];
+  function enter(input, text) {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    ).set.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+  }
+  async function organizationCheck() {
+    const input = await wait('[aria-label="Add tags"]');
+    enter(input, "Sunlit, Summer");
+    await wait('[aria-label="Remove Sunlit"]');
+    // A generated photo may already have four stars. Wait for an actual
+    // transition before issuing the next edit.
+    const stars = find('[aria-label="4 stars"][aria-pressed=true]') ? "3" : "4";
+    key(stars);
+    await wait('[aria-label="' + stars + ' stars"][aria-pressed=true]');
+    find('[aria-label="Label Blue"]').click();
+    await wait('[aria-label="Label Blue"][aria-pressed=true]');
+    key("z", { ctrlKey: true });
+    await wait('[aria-label="Label Blue"][aria-pressed=false]');
+    key("z", { ctrlKey: true, shiftKey: true });
+    await wait('[aria-label="Label Blue"][aria-pressed=true]');
+  }
+  async function organizationProfile() {
+    const capture = async (label) => {
+      await frame();
+      await mark(label);
+    };
+    const ticks = [],
+      latencies = [];
+    const tree = await wait(".tree-scroll");
+    let peak = 0;
+    await capture("sidebar");
+    for (let pass = 0; pass < 4; pass++) {
+      let last = await frame();
+      for (let t = 0; t < 180; t++) {
+        tree.scrollTop += pass % 2 === 0 ? 100 : -100;
+        const now = await frame();
+        ticks.push(now - last);
+        last = now;
+        peak = Math.max(peak, document.querySelectorAll(".org-row").length);
+      }
+    }
+    tree.scrollTop = 0;
+    await wait('[data-drop="folder"][data-id="1"]');
+    if (peak > 64) throw new Error("Unbounded sidebar");
+    await capture("organization");
+    for (let i = 0; i < 12; i++) {
+      const start = performance.now();
+      const target = await wait(
+        '[data-drop="folder"][data-id="' + (1 + (i % 4)) + '"] .tree-link',
+      );
+      target.click();
+      await wait('[data-scope="folder:' + (1 + (i % 4)) + '"] .tile');
+      latencies.push(performance.now() - start);
+    }
+    find("nav button").click();
+    await wait('[data-scope="all"] .tile');
+    const selected = await wait(".tile");
+    selected.click();
+    await wait(".org-fields");
+    await organizationCheck();
+    await capture("recovery");
+    await sleep(10000);
+    ticks.sort((a, b) => a - b);
+    await send(
+      JSON.stringify({
+        frames: ticks.length,
+        p95: ticks[Math.floor(0.95 * ticks.length)],
+        slow: ticks.filter((x) => x > 25).length,
+        peak,
+        folderMean: latencies.reduce((a, b) => a + b, 0) / latencies.length,
+      }),
+    );
+  }
   async function capture() {
     await importFiles();
     await wait('[data-stage="Complete"]');
@@ -49,6 +127,7 @@
     const first = find('.tile[data-managed="true"]');
     first.click();
     await wait(".identity code");
+    await organizationCheck();
     for (const theme of ["Light", "Dark"]) {
       find('[aria-label="Settings"]').click();
       (await wait('[aria-label="Appearance"]')).click();
@@ -242,6 +321,7 @@
       await wait(".identity code");
       await (await wait(".details img")).decode();
       const digest = find(".identity code").textContent;
+      await organizationCheck();
       for (const mode of ["Masonry", "List", "Gallery", "Grid"]) {
         await view(mode);
         await wait(".tile[data-managed=true][aria-selected=true]");
@@ -270,13 +350,17 @@
       await wait("footer .ready");
       await Promise.all([...document.images].map((img) => img.decode()));
       await send(
-        "webview, library, preview, favorite, import, duplicate, trash, restore, settings, four views",
+        "webview, library, preview, favorite, import, duplicate, trash, restore, settings, four views, tagging, rating, label undo and redo",
       );
       return;
     }
     await sleep(5000);
     await mark("idle");
     await sleep(10000);
+    if (window.__organize && !window.__importBench) {
+      await organizationProfile();
+      return;
+    }
     if (window.__browseBench) {
       await profile();
       return;
@@ -286,6 +370,14 @@
       const t = performance.now();
       await importFiles();
       await wait('.tile[data-managed="true"]');
+      if (window.__organize) {
+        find(".grid-scroll").scrollTop = 125;
+        await frame();
+        await frame();
+        find('.tile[data-managed="true"]').click();
+        enter(await wait('[aria-label="Add tags"]'), "During import");
+        await wait('[aria-label="Remove During import"]');
+      }
       let frames = 0;
       while (!find('[data-stage="Complete"]')) {
         if (performance.now() - t > 160000) throw new Error("Import timed out");

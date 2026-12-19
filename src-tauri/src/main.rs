@@ -5,6 +5,7 @@ mod library;
 mod manage;
 mod media;
 mod operations;
+mod organization;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,8 @@ use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
 struct State {
+    organizing: std::sync::atomic::AtomicBool,
+    cancel_edit: Arc<std::sync::atomic::AtomicBool>,
     active: Mutex<Option<Library>>,
     session: AtomicU64,
     latest: Arc<AtomicU64>,
@@ -126,7 +129,7 @@ async fn library_action(
             .lock()
             .map_err(|_| anyhow::anyhow!("Library unavailable"))?;
         ensure!(
-            state.task.lock().unwrap().is_none(),
+            state.task.lock().unwrap().is_none() && !state.organizing.load(SeqCst),
             "Wait for the library operation to finish or cancel the import"
         );
         let session = state.session.load(SeqCst) + 1;
@@ -299,6 +302,13 @@ async fn trim_cache(state: tauri::State<'_, Shared>, session: u64, limit: i64) -
 #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
 #[tauri::command]
 fn finish_smoke(app: AppHandle, report: String) {
+    #[cfg(feature = "bench-ui")]
+    if matches!(report.as_str(), "MARK sidebar" | "MARK organization") {
+        println!(
+            "Sidebar requests {}",
+            organization::BROWSE_READS.swap(0, SeqCst)
+        );
+    }
     if report.starts_with("MARK ERROR ") {
         println!("{report}");
         app.exit(1);
@@ -332,6 +342,10 @@ fn main() {
                 window.eval("window.__browseBench=true").unwrap();
             }
             #[cfg(feature = "bench-ui")]
+            if std::env::var_os("DAM_ORGANIZE").is_some() {
+                window.eval("window.__organize=true").unwrap();
+            }
+            #[cfg(feature = "bench-ui")]
             if std::env::var_os("DAM_CAPTURE").is_some() {
                 window.eval("window.__capture=true").unwrap();
             }
@@ -359,6 +373,9 @@ fn main() {
             update,
             thumbnail,
             trim_cache,
+            organization::org_read,
+            organization::organize,
+            organization::cancel_edit,
             operations::start_import,
             operations::control_import,
             operations::manage_assets,

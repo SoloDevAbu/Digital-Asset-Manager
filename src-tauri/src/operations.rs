@@ -14,16 +14,21 @@ pub fn event(window: &Window, event: &WindowEvent) {
     let state = window.state::<Shared>();
     match event {
         WindowEvent::DragDrop(e) => {
+            let mut point = None;
             let kind = match e {
-                DragDropEvent::Enter { .. } => "enter",
+                DragDropEvent::Enter { position, .. } | DragDropEvent::Over { position } => {
+                    point = Some(*position);
+                    "enter"
+                }
                 DragDropEvent::Leave => "leave",
-                DragDropEvent::Drop { paths, .. } => {
+                DragDropEvent::Drop { paths, position } => {
+                    point = Some(*position);
                     *state.dropped.lock().unwrap() = paths.clone();
                     "drop"
                 }
                 _ => return,
             };
-            let _ = window.emit("library-drop", kind);
+            let _ = window.emit("library-drop", (kind, point));
         }
         WindowEvent::CloseRequested { .. } => {
             if let Some(ctrl) = state.task.lock().unwrap().as_ref() {
@@ -41,6 +46,7 @@ impl Drop for Lease<'_> {
 }
 fn reserve(s: &State, session: u64, ctrl: Arc<Control>) -> Result<(PathBuf, Lease<'_>)> {
     s.with(session, |lib| {
+        ensure!(!s.organizing.load(SeqCst), "Finish the current edit first");
         let mut lock = s.task.lock().unwrap();
         ensure!(lock.is_none(), "Another library operation is running");
         *lock = Some(ctrl);
@@ -70,12 +76,24 @@ pub async fn start_import(
     state: tauri::State<'_, Shared>,
     session: u64,
     mode: String,
+    destination: Option<(String, i64)>,
     workers: usize,
     progress: Channel<serde_json::Value>,
 ) -> Reply<Option<(Report, Info)>> {
     job(&state, move |s| {
-        let control = Arc::new(Control::default());
+        // Hold the lease throughout validation and copying so a destination
+        // cannot be deleted and its ID reused between batches.
+        let control = Arc::new(Control::with_destination(destination.clone()));
         let (root, _lease) = reserve(s, session, control.clone())?;
+        if let Some((kind, id)) = &destination {
+            ensure!(
+                matches!(kind.as_str(), "folder" | "collection"),
+                "Invalid import destination"
+            );
+            s.with(session, |lib| {
+                crate::organization::exists(&lib.db, kind, *id)
+            })?;
+        }
         let Some(sources) = choose(&mode, s)? else {
             return Ok(None);
         };

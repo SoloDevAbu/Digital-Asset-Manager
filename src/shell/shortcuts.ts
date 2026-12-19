@@ -2,6 +2,10 @@ export const modifier = /Mac|iPhone|iPad/.test(navigator.platform)
   ? "⌘"
   : "Ctrl";
 export const shortcuts: Record<string, string> = {
+  Favorite: "F",
+  "Rate / clear": "1–5 / 0",
+  Undo: modifier + " Z",
+  Redo: modifier + " Shift Z",
   Search: modifier + " F / K",
   "Switch views": modifier + " 1–4",
   "Select all": modifier + " A",
