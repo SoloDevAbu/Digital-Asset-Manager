@@ -1,4 +1,4 @@
-"""Generate isolated preview samples. Python 3, Pillow, ReportLab and FFmpeg CLI for development only."""
+"""Generate isolated preview samples. Python 3, Pillow, pillow-heif, ReportLab and FFmpeg CLI for development only."""
 from pathlib import Path
 from PIL import Image, ImageDraw
 from reportlab.pdfgen.canvas import Canvas
@@ -57,6 +57,12 @@ if large:
 
 img=art((384,216))
 img.save(out/"Orbit.jpg",quality=97)
+# For optional platform formats generate files here, never on the release host.
+from pillow_heif import register_heif_opener
+register_heif_opener()
+for extension in ["bmp","png","avif","heic","ico","tiff"]:
+    img.save(out/("Swatch."+extension))
+
 frames=[]
 for i in range(16):
     frame=img.copy()

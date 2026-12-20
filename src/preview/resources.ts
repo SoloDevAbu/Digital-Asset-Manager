@@ -98,7 +98,7 @@ export class Frames {
           if (!res.ok) throw Error();
           const frames = unpack(
             await res.arrayBuffer(),
-            res.headers.get("Content-Type") || "image/jpeg",
+            res.headers.get("Content-Type")?.split(";")[0] || "image/jpeg",
           );
           if (!abort.signal.aborted) this.cache.set(key, frames);
           return frames;

@@ -53,7 +53,21 @@ fn animated(src: &Source, frames: image::Frames<'_>, edge: u32) -> Result<Payloa
 }
 fn jpeg(src: &Source, edge: u32) -> Result<DynamicImage> {
     use jpeg_decoder::{CodingProcess, Decoder, PixelFormat};
-    let mut dec = Decoder::new(BufReader::new(File::open(&src.path)?));
+    // Baseline JPEG can take seconds for a poster-size source. Abandon the
+    // remaining scan at the next input refill if the viewer moved on.
+    struct LiveInput<'a>(&'a Source, File);
+    impl Read for LiveInput<'_> {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.stop.load(Relaxed) {
+                return Err(std::io::Error::other("Preview closed"));
+            }
+            self.1.read(bytes)
+        }
+    }
+    let mut dec = Decoder::new(BufReader::with_capacity(
+        128 << 10,
+        LiveInput(src, File::open(&src.path)?),
+    ));
     dec.set_max_decoding_buffer_size(96 << 20);
     dec.read_info()?;
     let info = dec.info().context("Invalid JPEG")?;

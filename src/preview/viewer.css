@@ -570,3 +570,36 @@
     height: 42px;
   }
 }
+
+.pv .textLayer[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.pv .textLayer[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.pv .textLayer[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
+}
+.pv-stage:has(.divider)::after {
+  content: "↔";
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  left: var(--split);
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--ink);
+  background: var(--bg);
+  box-shadow: 0 1px 7px #14142b30;
+}
+.pv-stage.Stacked:has(.divider)::after {
+  content: "↕";
+  left: 50%;
+  top: var(--split);
+}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   Pause,
@@ -125,7 +125,7 @@ export default function Player({ a, full }: { a: Asset; full: () => void }) {
     if (el && Number.isFinite(length) && length > 0)
       el.currentTime = Math.min(length, Math.max(0, n));
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!src || !el) return;
     el.src = src.url;

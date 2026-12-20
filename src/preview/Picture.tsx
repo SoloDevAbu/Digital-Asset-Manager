@@ -28,7 +28,6 @@ type Props = {
   pair: boolean;
   active: boolean;
   select: () => void;
-  style?: CSSProperties;
 };
 function Raster({
   a,
@@ -49,7 +48,8 @@ function Raster({
   const [error, fail] = useState(false);
   const [current, step] = useState(0);
   const [play, toggle] = useState(
-    !matchMedia("(prefers-reduced-motion: reduce)").matches,
+    !matchMedia("(prefers-reduced-motion: reduce)").matches &&
+      !document.documentElement.classList.contains("reduced"),
   );
   const [rate, speed] = useState(1);
   const img = useRef<HTMLImageElement>(null);
@@ -93,13 +93,16 @@ function Raster({
     const advance = () => {
       el.src = urls[idx];
       step(idx);
-      if (play && frames.length > 1)
+      if (play && active && frames.length > 1)
         timer = window.setTimeout(() => {
           idx = (idx + 1) % urls.length;
           advance();
         }, frames[idx].ms / rate);
     };
     el.dataset.sequence = String(urls.length);
+    el.dataset.encoded = String(
+      frames.reduce((total, f) => total + f.blob.size, 0),
+    );
     const playFrom = (i: number) => {
       clearTimeout(timer);
       idx = i;
@@ -115,7 +118,7 @@ function Raster({
       el.removeAttribute("src");
       urls.forEach(URL.revokeObjectURL);
     };
-  }, [frames, play, rate]);
+  }, [frames, play, rate, active]);
   return (
     <>
       <img
@@ -137,7 +140,7 @@ function Raster({
             : "Image damaged or exceeds preview limits"}
         </span>
       )}
-      {frames.length > 1 && (
+      {active && frames.length > 1 && (
         <div className="anim row" onPointerDown={(e) => e.stopPropagation()}>
           <Icon
             icon={play ? Pause : Play}
@@ -178,7 +181,6 @@ export function Picture({
   pair,
   active,
   select,
-  style,
 }: Props) {
   const { lib, cache } = useOrg();
   const source = useSource(lib.session, a);
@@ -197,6 +199,18 @@ export function Picture({
         : Math.min(w / rw, h / rh);
   const ratio = fit * p.scale;
   const edge = tier(ratio * Math.max(iw, ih) * devicePixelRatio, mb, pair);
+  const transform =
+    "translate(" +
+    p.x * w +
+    "px," +
+    p.y * h +
+    "px) rotate(" +
+    p.angle +
+    "deg) scale(" +
+    ratio * p.fx +
+    "," +
+    ratio * p.fy +
+    ")";
   const latest = useRef({ p, set, select });
   latest.current = { p, set, select };
   useLayoutEffect(() => {
@@ -215,6 +229,10 @@ export function Picture({
       const rect = el.getBoundingClientRect();
       const { p, set, select } = latest.current;
       select();
+      if (e.shiftKey) {
+        set({ ...p, x: p.x - (e.deltaX || e.deltaY) / rect.width });
+        return;
+      }
       set(
         zoom(
           p,
@@ -237,7 +255,6 @@ export function Picture({
     <div
       ref={ref}
       className="picture"
-      style={style}
       data-active={active}
       onDoubleClick={(e) => {
         if ((e.target as Element).closest(".anim")) return;
@@ -272,18 +289,7 @@ export function Picture({
         style={{
           width: iw,
           height: ih,
-          transform:
-            "translate(" +
-            p.x * w +
-            "px," +
-            p.y * h +
-            "px) rotate(" +
-            p.angle +
-            "deg) scale(" +
-            ratio * p.fx +
-            "," +
-            ratio * p.fy +
-            ")",
+          transform,
         }}
       >
         <Preview
@@ -301,18 +307,7 @@ export function Picture({
             {
               "--art-w": iw + "px",
               "--art-h": ih + "px",
-              "--art-transform":
-                "translate(" +
-                p.x * w +
-                "px," +
-                p.y * h +
-                "px) rotate(" +
-                p.angle +
-                "deg) scale(" +
-                ratio * p.fx +
-                "," +
-                ratio * p.fy +
-                ")",
+              "--art-transform": transform,
             } as CSSProperties
           }
         >

@@ -8,24 +8,6 @@ permissions:
   contents: read
   actions: read
 jobs:
-  previous-preview:
-    name: Inspect prior preview probe failure
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Read preview markers from previous run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for target in aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
-            gh run download 50590321433 --repo "$GITHUB_REPOSITORY" --name "checks-$target" --dir "$RUNNER_TEMP/$target"
-            report="$RUNNER_TEMP/$target/reports/media.log"
-            if [[ -f "$report" ]]; then
-              trace=$(grep -E 'MARK |NATIVE_SMOKE_' "$report" | tail -4 | cut -c1-580 | tr '\n' ' ' || true)
-              echo "::warning title=Previous probe $target::$trace"
-            else
-              echo "::warning title=Previous probe $target::No media report"
-            fi
-          done
   desktop:
     name: Desktop (${{ matrix.target }})
     strategy:
@@ -87,6 +69,7 @@ jobs:
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
       - name: Probe offline preview in a separate release build
+        id: probe
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: |
@@ -104,6 +87,11 @@ jobs:
           else
             node scripts/media.mjs "$binary"
           fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: preview-${{ matrix.target }}-${{ steps.probe.outputs.formats }}
+          path: reports/formats.json
+          if-no-files-found: error
       - name: Verify import smoke and fixture isolation
         run: |
           grep -q 'NATIVE_SMOKE_PASSED.*import, duplicate, trash, restore.*four views' reports/native.log

@@ -2,6 +2,7 @@
 import {
   mkdtempSync,
   mkdirSync,
+  appendFileSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -46,7 +47,21 @@ try {
   mkdirSync("reports", { recursive: true });
   writeFileSync("reports/media.log", log);
   const match = result.stdout?.match(/NATIVE_SMOKE_PASSED (.+)/);
-  if (result.status !== 0 || !match) throw Error("Native preview incomplete");
+  if (result.status !== 0 || !match) {
+    const markers = log
+      .split("\n")
+      .filter((line) => line.startsWith("MARK "))
+      .slice(-4)
+      .join(" / ");
+    console.error(
+      "::error title=Preview probe::" +
+        (
+          markers ||
+          String(result.error || result.signal || "No WebView markers")
+        ).slice(0, 1300),
+    );
+    throw Error("Native preview incomplete");
+  }
   const record = JSON.parse(match[1]);
   const summary = Object.entries(record)
     .filter(([key]) => /^(Sound|Loop)/.test(key))
@@ -61,7 +76,32 @@ try {
             : "unavailable"),
     );
   if (summary.length !== 11) throw Error("Missing codec probes");
+  console.log(
+    "::notice title=Native images::" +
+      Object.entries(record)
+        .filter(([k]) => k.startsWith("Swatch"))
+        .map(([k, v]) => k + "=" + (v.image ? "rendered" : "unavailable"))
+        .join(", "),
+  );
   console.log("::notice title=Native playback::" + summary.join(", "));
+  writeFileSync("reports/formats.json", JSON.stringify(record, null, 2));
+  if (process.env.GITHUB_OUTPUT) {
+    const formats = (field) =>
+      Object.entries(record)
+        .filter(([, result]) => result[field])
+        .map(([file]) => file.split(".").pop())
+        .join("-") || "none";
+    appendFileSync(
+      process.env.GITHUB_OUTPUT,
+      "formats=images-" +
+        formats("image") +
+        "-play-" +
+        formats("play") +
+        "-seek-" +
+        formats("seek") +
+        "\n",
+    );
+  }
   for (const [name, data] of files)
     if (!readFileSync(resolve(source, name)).equals(data))
       throw Error("Source changed " + name);

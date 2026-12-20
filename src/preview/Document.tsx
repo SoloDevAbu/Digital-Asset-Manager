@@ -72,6 +72,12 @@ export default function Document({ a }: { a: Asset }) {
   }>();
   useEffect(() => {
     if (!source) return;
+    if (source.bytes > 128 * 1024 * 1024) {
+      fail(
+        "PDF exceeds the 128 MiB document budget. Open externally to view it.",
+      );
+      return;
+    }
     let live = true;
     const aborter = new AbortController();
     const range = new LocalPDF(source, () => fail("Unable to read this PDF."));
@@ -295,17 +301,24 @@ function Reader({ doc }: { doc: PDFDocumentProxy }) {
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
+    let alive = true;
     void doc
-      .getPage(1)
+      .getPage(continuous ? 1 : page)
       .then((p) => {
         const v = p.getViewport({ scale: 1 });
-        aspect(v.width / v.height);
+        if (alive) aspect(v.width / v.height);
       })
       .catch(() => {});
     return () => {
-      serial.current++;
+      alive = false;
     };
-  }, [doc]);
+  }, [doc, continuous, continuous ? 0 : page]);
+  useEffect(
+    () => () => {
+      serial.current++;
+    },
+    [doc],
+  );
   useLayoutEffect(() => {
     go(page);
   }, [stride, continuous]);

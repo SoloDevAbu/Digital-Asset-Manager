@@ -812,6 +812,9 @@ export function Grid({
             initial={preview}
             close={() => {
               show(undefined);
+              // Preview navigation can evict the original rows from the page LRU.
+              if ([...wanted].some((page) => !pages.isFresh(page)))
+                reload((n) => n + 1);
               ref.current?.focus({ preventScroll: true });
             }}
           />

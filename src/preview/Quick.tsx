@@ -54,6 +54,14 @@ import {
 } from "./resources";
 import Player from "./Player";
 import "./viewer.css";
+function nativeWindow() {
+  const api = (
+    window as Window & { __TAURI_INTERNALS__?: { transformCallback?: unknown } }
+  ).__TAURI_INTERNALS__;
+  return typeof api?.transformCallback === "function"
+    ? getCurrentWindow()
+    : undefined;
+}
 const Document = lazy(() => import("./Document"));
 function Info({ a }: { a: Asset }) {
   return (
@@ -151,7 +159,7 @@ export default function Quick({
   const dialog = useRef<HTMLDialogElement>(null);
   const [at, move] = useState(initial);
   const [side, activate] = useState(0);
-  const [pair] = useState(initial.length === 2);
+  const pair = initial.length === 2;
   const [layout, arrange] = useState("Across");
   const [divider, split] = useState(50);
   const [sync, link] = useState(true);
@@ -178,6 +186,8 @@ export default function Quick({
     a = held[side],
     p = poses[side];
   const total = pages.total;
+  const visibleAsset = pages.item(index);
+  const rated = visibleAsset?.id === a?.id ? visibleAsset : a;
   const start = Math.max(0, Math.min(index - 4, total - 9));
   const list = Array.from(
     { length: Math.max(0, Math.min(total - start, 9)) },
@@ -191,7 +201,10 @@ export default function Quick({
     el.focus();
     return () => {
       el.close();
-      if (isFull.current) void getCurrentWindow().setFullscreen(false);
+      if (isFull.current)
+        void nativeWindow()
+          ?.setFullscreen(false)
+          .catch(() => {});
     };
   }, []);
   useEffect(() => {
@@ -274,14 +287,13 @@ export default function Quick({
   }
   function changeFull() {
     const next = !full;
-    if (
-      "__TAURI_INTERNALS__" in window &&
-      typeof (window as any).__TAURI_INTERNALS__.transformCallback ===
-        "function"
-    )
-      void getCurrentWindow()
-        .setFullscreen(next)
-        .catch((e) => report(String(e)));
+    void nativeWindow()
+      ?.setFullscreen(next)
+      .catch((e) => {
+        isFull.current = !next;
+        expand(!next);
+        report(String(e));
+      });
     isFull.current = next;
     expand(next);
   }
@@ -382,7 +394,7 @@ export default function Quick({
         {a && (
           <>
             <Info a={a} />
-            <Rating key={a.id} a={a} />
+            <Rating key={a.id} a={rated ?? a} />
             <div className="pv-more">
               <Icon
                 icon={Tag}

@@ -61,6 +61,12 @@ window.runPreviewCheck = async ({
   }
   document.documentElement.dataset.theme = "Dark";
   if (mode === "rapid" || mode === "import") {
+    if (mode === "rapid") {
+      await importFiles();
+      await insist(() => find('[data-stage="Complete"]'));
+      find('[aria-label="Dismiss import"]').click();
+      await wait('.tile[data-managed="true"]');
+    }
     await ready();
     await mark("idle");
     await sleep(4000);
@@ -70,6 +76,10 @@ window.runPreviewCheck = async ({
     }
     await mark("rapid");
     const ring = [];
+    let overlap = 0,
+      painted = 0;
+    const track = new Set();
+
     find(".tile").click();
     await frame();
     key(" ");
@@ -84,10 +94,28 @@ window.runPreviewCheck = async ({
       );
       await frame();
       ring.push(elapsed(start));
+      if (find(".transfer") && !find('[data-stage="Complete"]')) overlap++;
+      const img = find(".artwork img");
+      if (img?.naturalWidth) painted++;
+      if (mode === "rapid") track.add(find(".pv-name strong").textContent);
+      if ((i + 1) % 200 === 0) await mark("switch" + (i + 1));
     }
-    log.rapid = stats(ring);
+    log.rapid = {
+      ...stats(ring),
+      overlap,
+      painted,
+      distinctAfterFirst: track.size,
+    };
+    if (mode === "rapid" && track.size !== 999)
+      throw Error("Unexpected asset sequence " + track.size);
     log.duringImport = !!find(".transfer") && !find('[data-stage="Complete"]');
     await finish();
+    await insist(() => find(".tile[aria-selected=true]"));
+    if (mode === "import") {
+      if (!(await until(() => find('[data-stage="Complete"]'), 120000)))
+        throw Error("Import still running");
+      if (!overlap) throw Error("Import did not overlap navigation");
+    }
   } else {
     await importFiles();
     await insist(() => find('[data-stage="Complete"]'));
@@ -103,10 +131,20 @@ window.runPreviewCheck = async ({
       await insist(() => find(".rendered[data-ready]"));
       await frame();
       log[name].detail = elapsed(start);
+      const img = find(".rendered[data-ready]");
+      log[name].encoded = Number(img.dataset.encoded);
+      log[name].rgba = img.naturalWidth * img.naturalHeight * 4;
+      log[name].frames = Number(img.dataset.sequence);
+
       if (find(".anim")) {
+        // Respect the host's reduced-motion setting. Start explicitly if paused.
+        find('.anim [aria-label="Play animation"]')?.click();
         const before = find(".anim span").textContent;
         await insist(() => find(".anim span").textContent !== before);
-        find(".anim button").click();
+        find('.anim [aria-label="Pause animation"]').click();
+        await insist(() => find('.anim [aria-label="Play animation"]'));
+        find('.anim [aria-label="Restart animation"]').click();
+        await insist(() => find(".anim span").textContent.startsWith("1 /"));
         log[name].animation = true;
       }
       if (large || capture) {
@@ -127,6 +165,20 @@ window.runPreviewCheck = async ({
           prior = next;
         }
         log[name].zoom = stats(times);
+        const pan = [];
+        for (let i = 0; i < 60; i++) {
+          find(".picture").dispatchEvent(
+            new WheelEvent("wheel", {
+              shiftKey: true,
+              deltaY: i < 30 ? 4 : -4,
+              cancelable: true,
+            }),
+          );
+          const next = await frame();
+          pan.push(next - prior);
+          prior = next;
+        }
+        log[name].pan = stats(pan);
       }
       await snap(
         {
@@ -175,6 +227,19 @@ window.runPreviewCheck = async ({
     );
     await snap(large ? "LargeCompare" : "Compare");
     await finish();
+    if (!large) {
+      for (const ext of ["bmp", "png", "tiff", "ico", "avif", "heic"]) {
+        const name = "Swatch." + ext;
+        await open(name);
+        const rendered = await until(() =>
+          find(".rendered[data-ready],.picture .pv-note"),
+        );
+        log[name].image = rendered && !!find(".rendered[data-ready]");
+        if (!log[name].image && !["avif", "heic"].includes(ext))
+          throw Error("Decode failed " + name);
+        await finish();
+      }
+    }
     const pdf = large ? "Archive.pdf" : "Notes.pdf";
     const start = await open(pdf);
     await insist(() => find(".pdf-scroll canvas[data-page]"));
