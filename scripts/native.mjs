@@ -8,15 +8,15 @@ const suffix = process.platform === "win32" ? ".exe" : "";
 const binary = resolve("src-tauri/target/debug/digital-asset-manager" + suffix);
 const wrapper = process.env.DAM_NATIVE_RUNNER;
 const dir = mkdtempSync(resolve(tmpdir(), "dam-smoke-"));
+process.on("exit", () =>
+  rmSync(dir, { recursive: true, force: true, maxRetries: 3 }),
+);
 const library = resolve(dir, "Smoke");
 const fixtures = resolve("src-tauri/target/debug/examples/fixtures" + suffix);
 const setup = spawnSync(fixtures, [library, "1000", "photos"], {
   encoding: "utf8",
 });
 if (setup.status !== 0) throw new Error(setup.stderr || String(setup.error));
-process.on("exit", () =>
-  rmSync(dir, { recursive: true, force: true, maxRetries: 3 }),
-);
 const source = resolve(dir, "Source");
 mkdirSync(source);
 for (let i = 0; i < 16; i++)

@@ -44,6 +44,8 @@ See [browsing architecture](docs/browsing.md) and [performance checks](docs/phas
 
 ## Develop
 
+Start with [development gates and continuation](docs/development.md) and [CI and billing decisions](docs/ci.md). See the [architecture map](docs/architecture.md) for implementation references.
+
 Use Node 24, pnpm 11.25.0 and Rust 1.96.0 with rustfmt. Windows x64 uses the MSVC C++ toolchain, Windows SDK and WebView2. macOS ARM64 uses Xcode Command Line Tools. Linux x64 requires GTK 3, WebKitGTK 4.1, librsvg and Ayatana AppIndicator development packages. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 From the repository root on a new machine with dependency download access, run
@@ -59,7 +61,7 @@ pnpm exec playwright install chromium
 
 - Use `pnpm tauri dev` to launch the native app and Vite together. Stop any other Vite process using port 3000 first.
 - Use `pnpm dev` for the standalone browser preview. Its development-only in-memory adapter simulates 100,000 records. Use the desktop app for file operations and drag-and-drop. Browser library actions are temporary, and sorting and filters are approximations. Production builds omit this adapter.
-- In the prepared Codex Cloud shell, run `source /workspace/.dam/activate` in each terminal, then `pnpm install --frozen-lockfile`. Use `pnpm dev --host 0.0.0.0` for Cloud preview. The Linux native tests use Xvfb, D-Bus, a local WebKitGTK tree, PRoot and jemalloc.
+- In the prepared Codex Cloud shell, run `source /workspace/.dam/activate` in each terminal. Reuse the prepared install when its inputs match. Run `pnpm install --frozen-lockfile` after dependency changes or if unsure. Use `pnpm dev --host 0.0.0.0` for Cloud preview. The Linux native tests use Xvfb, D-Bus, a local WebKitGTK tree, PRoot and jemalloc.
 - Use Settings to set appearance, reduced motion, reopening, thumbnail budgets and concurrency. Cmd on macOS or Ctrl elsewhere plus K searches, comma opens settings, B and I toggle panels and + or − resize tiles. Focus the grid to use arrows, Home and End. Escape clears selection or dismisses a dialog.
 
 ## Simulate a collection
@@ -87,7 +89,7 @@ Run `node scripts/media.mjs` after the native build to probe generated images, P
 
 Reports include JUnit XML, PNGs and Playwright failure traces. Native smoke uses a graphical session or the Cloud runner. Native tests exercise DOM interaction inside the webview. Manual platform testing covers the operating system folder picker, installer UX and signing.
 
-Desktop checks run on PRs, pushes to main and manual dispatch. Build on the corresponding host with one of
+Desktop checks run on PRs, pushes to main and manual dispatch. Only positively identified documentation-only diffs omit the desktop matrix. Manual runs always use all targets. Build on the corresponding host with one of
 
 ```sh
 pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi -- --locked

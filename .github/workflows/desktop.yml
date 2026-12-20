@@ -4,11 +4,35 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+# Only a newer run for the same PR may supersede its predecessor.
+concurrency:
+  group: desktop-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
   actions: read
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      desktop: ${{ steps.scope.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: bash .github/ci/test-scope.sh
+      - id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          bash .github/ci/scope.sh "$GITHUB_EVENT_NAME" "$BASE" | tee -a "$GITHUB_OUTPUT"
+        shell: bash
+      - if: steps.scope.outputs.desktop == 'false'
+        run: echo "Documentation only. Desktop jobs do not apply." >> "$GITHUB_STEP_SUMMARY"
   desktop:
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.desktop != 'false') }}
     name: Desktop (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -35,6 +59,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Install Linux desktop prerequisites
         if: runner.os == 'Linux'
         run: |
@@ -49,12 +75,26 @@ jobs:
           toolchain: 1.96.0
           targets: ${{ matrix.target }}
           components: rustfmt
+      - name: Verify native runner architecture
+        run: |
+          rustc -vV | tr -d '\r' | grep -Fx "host: ${{ matrix.target }}"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            test "$(uname -m)" = arm64
+            test "$(sysctl -in sysctl.proc_translated)" != 1
+          fi
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # PR merge refs cannot share their multi-GB writes with other PRs.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install chromium
+      - run: pnpm exec playwright install --only-shell chromium
       - run: pnpm build
+      - name: Record the fresh frontend for this job
+        id: frontend
+        run: |
+          test -s dist/index.html
+          echo "digest=${{ hashFiles('dist/**') }}" >> "$GITHUB_OUTPUT"
       - run: pnpm test
       - run: pnpm test:e2e
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
@@ -62,9 +102,9 @@ jobs:
         run: |
           mkdir -p reports
           pnpm test:rust 2>&1 | tee reports/rust.log
-      - run: pnpm test:native
+      - run: pnpm run test:native:prebuilt
         if: runner.os != 'Linux'
-      - run: xvfb-run -a dbus-run-session -- pnpm test:native
+      - run: xvfb-run -a dbus-run-session -- pnpm run test:native:prebuilt
         if: runner.os == 'Linux'
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
@@ -75,10 +115,10 @@ jobs:
         run: |
           binary=src-tauri/target/${{ matrix.target }}/release/digital-asset-manager
           if [[ "$RUNNER_OS" == macOS ]]; then
-            pnpm tauri build --target ${{ matrix.target }} --features native-smoke --bundles app -- --locked
+            pnpm tauri build --config .github/ci/prebuilt.json --target ${{ matrix.target }} --features native-smoke --bundles app -- --locked
             binary="$(find src-tauri/target/${{ matrix.target }}/release/bundle/macos -path '*/Contents/MacOS/*' -type f | head -1)"
           else
-            pnpm tauri build --target ${{ matrix.target }} --features native-smoke --no-bundle -- --locked
+            pnpm tauri build --config .github/ci/prebuilt.json --target ${{ matrix.target }} --features native-smoke --no-bundle -- --locked
           fi
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run -a dbus-run-session -- node scripts/media.mjs "$binary"
@@ -90,6 +130,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: preview-${{ matrix.target }}-${{ steps.probe.outputs.formats }}
+          retention-days: 14
           path: reports/formats.json
           if-no-files-found: error
       - name: Verify import smoke and fixture isolation
@@ -115,16 +156,22 @@ jobs:
         run: |
           cargo test --release --locked --target ${{ matrix.target }} --manifest-path src-tauri/Cargo.toml --bin digital-asset-manager import::tests::benchmark -- --ignored --nocapture --test-threads=1 2>&1 | tee reports/import-benchmark.log
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ !cancelled() }}
         with:
+          retention-days: ${{ job.status == 'failure' && 30 || 14 }}
           name: checks-${{ matrix.target }}
           path: |
             reports/
             test-results/
-          if-no-files-found: warn
-      - run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+          if-no-files-found: error
+      - name: Check the tested frontend before packaging
+        run: |
+          test -n "${{ steps.frontend.outputs.digest }}"
+          test "${{ steps.frontend.outputs.digest }}" = "${{ hashFiles('dist/**') }}"
+      - run: pnpm tauri build --config .github/ci/prebuilt.json --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
           name: installers-${{ matrix.target }}
           path: ${{ matrix.installers }}
           if-no-files-found: error
