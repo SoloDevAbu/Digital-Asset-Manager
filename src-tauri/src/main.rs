@@ -1,4 +1,7 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(
+    not(any(debug_assertions, feature = "native-smoke", feature = "bench-ui")),
+    windows_subsystem = "windows"
+)]
 mod catalog;
 mod discover_commands;
 mod discovery;
@@ -8,6 +11,7 @@ mod manage;
 mod media;
 mod operations;
 mod organization;
+mod preview;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -28,6 +32,7 @@ use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
 struct State {
+    viewer: preview::Manager,
     organizing: std::sync::atomic::AtomicBool,
     cancel_edit: Arc<std::sync::atomic::AtomicBool>,
     active: Mutex<Option<Library>>,
@@ -149,6 +154,7 @@ async fn library_action(
             }
         }
         state.session.store(session, SeqCst);
+        state.viewer.clear();
         state.latest.store(0, SeqCst);
         *state.retry.lock().unwrap() = None;
         state.dropped.lock().unwrap().clear();
@@ -340,6 +346,12 @@ fn finish_smoke(app: AppHandle, report: String) {
 fn main() {
     let builder = tauri::Builder::default()
         .manage(Arc::new(State::default()))
+        .register_asynchronous_uri_scheme_protocol("dam", |ctx, req, responder| {
+            let state = ctx.app_handle().state::<Shared>().inner().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(preview::respond(&state, req))
+            });
+        })
         .on_window_event(operations::event);
     #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
     let builder = builder.on_page_load(|window, payload| {
@@ -374,6 +386,17 @@ fn main() {
             if std::env::var_os("DAM_CAPTURE").is_some() {
                 window.eval("window.__capture=true").unwrap();
             }
+            if let Ok(mode) = std::env::var("DAM_PREVIEW_CHECK") {
+                window
+                    .eval(format!(
+                        "window.previewMode={}",
+                        serde_json::to_string(&mode).unwrap()
+                    ))
+                    .unwrap();
+                window
+                    .eval(include_str!("../../scripts/preview-check.js"))
+                    .unwrap();
+            }
             window
                 .eval(include_str!("../../scripts/webview.js"))
                 .expect("Start native checks");
@@ -392,6 +415,9 @@ fn main() {
     };
     builder
         .invoke_handler(tauri::generate_handler![
+            preview::preview_open,
+            preview::preview_close,
+            preview::waveform,
             library_action,
             page,
             detail,

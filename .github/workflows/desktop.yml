@@ -68,10 +68,34 @@ jobs:
         if: runner.os == 'Linux'
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+      - name: Probe offline preview in a separate release build
+        id: probe
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          binary=src-tauri/target/${{ matrix.target }}/release/digital-asset-manager
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            pnpm tauri build --target ${{ matrix.target }} --features native-smoke --bundles app -- --locked
+            binary="$(find src-tauri/target/${{ matrix.target }}/release/bundle/macos -path '*/Contents/MacOS/*' -type f | head -1)"
+          else
+            pnpm tauri build --target ${{ matrix.target }} --features native-smoke --no-bundle -- --locked
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a dbus-run-session -- node scripts/media.mjs "$binary"
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            node scripts/media.mjs "$binary.exe"
+          else
+            node scripts/media.mjs "$binary"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: preview-${{ matrix.target }}-${{ steps.probe.outputs.formats }}
+          path: reports/formats.json
+          if-no-files-found: error
       - name: Verify import smoke and fixture isolation
         run: |
           grep -q 'NATIVE_SMOKE_PASSED.*import, duplicate, trash, restore.*four views' reports/native.log
-          if grep -r -E 'Solstice Arches|/tests/fixtures/|DAM_TEST_SOURCE|DAM_BROWSE_BENCH|DAM_ORGANIZE|DAM_SEARCH_BENCH|DAM_MAPPED' dist; then
+          if grep -r -E 'Solstice Arches|/tests/fixtures/|DAM_TEST_SOURCE|DAM_BROWSE_BENCH|DAM_ORGANIZE|DAM_SEARCH_BENCH|DAM_PREVIEW_CHECK|DAM_MAPPED' dist; then
             exit 1
           fi
       - name: Exercise large organization workloads and check query plans

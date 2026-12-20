@@ -158,9 +158,11 @@ export function Context({
         </>
       ) : a ? (
         <>
+          {count === 2 && row(ExternalLink, "Compare images", "compare")}
           {count === 1 ? (
             <>
               {row(ExternalLink, "Open", "gallery")}
+              {row(ExternalLink, "Quick preview", "preview")}
               {row(FolderOpen, "Open with default application", "open")}
               {row(FolderOpen, reveal, "reveal")}
               {row(Info, "Show asset information", "info")}

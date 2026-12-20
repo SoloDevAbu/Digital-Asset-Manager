@@ -1,5 +1,7 @@
 # Phase 1 performance lab
 
+See [Phase 6 verification](preview.md#verification-and-reproduction) for the native preview profiles and media probes.
+
 ## Reference and method
 
 Codex Cloud, Debian 13 x86-64, Intel Xeon Platinum 8573C, 4 CPU quota, 32 GiB cgroup limit, Rust 1.96 release mode, WebKitGTK 2.52.6. Xvfb, PRoot and jemalloc support an unprivileged headless desktop here. CPU time and memory include the application and WebKit children, excluding the external display, PRoot and measurement tools. Summed RSS can double-count shared mappings. PSS apportions them. Sampling is every 200 ms with Python psutil. The WebView uses software rendering, and the timings include Cloud runtime overhead. This is a development reference with variable load.

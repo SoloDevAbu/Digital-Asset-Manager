@@ -28,6 +28,7 @@ fn svg(path: &Path) -> Result<usvg::Tree> {
             "<pattern",
             "<use",
             "<image",
+            "<foreignobject",
             "<script"
         ]
         .iter()
@@ -49,7 +50,7 @@ fn svg(path: &Path) -> Result<usvg::Tree> {
     )?)
 }
 
-fn decoder(path: &Path) -> Result<impl ImageDecoder> {
+pub(crate) fn decoder(path: &Path) -> Result<impl ImageDecoder> {
     decoder_from(BufReader::new(fs::File::open(path)?))
 }
 

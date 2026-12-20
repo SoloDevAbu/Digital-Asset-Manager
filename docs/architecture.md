@@ -1,6 +1,6 @@
 # Architecture
 
-See [Phase 5 discovery](discovery.md) for schema 5, [Phase 4 organization](organization.md) for schema 4, [Phase 3 browsing and selection](browsing.md) for schema 3, [Managed storage, import and preview engine](imports.md) for schema 2 and [Phase 3 performance](phase-three-performance.md) for measurements.
+See [Phase 6 preview](preview.md) for session-scoped media access, lifecycle, budgets and codec licensing. Schema 5 is unchanged. See [Phase 5 discovery](discovery.md) for schema 5, [Phase 4 organization](organization.md) for schema 4, [Phase 3 browsing and selection](browsing.md) for schema 3, [Managed storage, import and preview engine](imports.md) for schema 2 and [Phase 3 performance](phase-three-performance.md) for measurements.
 
 ## Storage and recovery
 
