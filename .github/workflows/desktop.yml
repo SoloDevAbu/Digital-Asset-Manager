@@ -16,11 +16,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for job in 156102641481 156102641613 156102641662; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" >"$RUNNER_TEMP/$job.log" || continue
-            grep -E 'MARK |Native playback::|error:|Error:|##\[error\]|failed to build' "$RUNNER_TEMP/$job.log" | tail -12 | cut -c1-550 | while read -r line; do
-              echo "::notice title=Probe $job::$line"
-            done
+          for target in aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
+            gh run download 50590321433 --repo "$GITHUB_REPOSITORY" --name "checks-$target" --dir "$RUNNER_TEMP/$target"
+            report="$RUNNER_TEMP/$target/reports/media.log"
+            if [[ -f "$report" ]]; then
+              trace=$(grep -E 'MARK |NATIVE_SMOKE_' "$report" | tail -4 | cut -c1-580 | tr '\n' ' ' || true)
+              echo "::warning title=Previous probe $target::$trace"
+            else
+              echo "::warning title=Previous probe $target::No media report"
+            fi
           done
   desktop:
     name: Desktop (${{ matrix.target }})
