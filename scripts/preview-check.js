@@ -80,6 +80,7 @@ window.runPreviewCheck = async ({
       painted = 0;
     const track = new Set();
 
+    const initialName = find(".tile").title;
     find(".tile").click();
     await frame();
     key(" ");
@@ -110,7 +111,10 @@ window.runPreviewCheck = async ({
       throw Error("Unexpected asset sequence " + track.size);
     log.duringImport = !!find(".transfer") && !find('[data-stage="Complete"]');
     await finish();
-    await insist(() => find(".tile[aria-selected=true]"));
+    await insist(
+      () => find(".tile[aria-selected=true]")?.title === initialName,
+    );
+    log.restored = initialName;
     if (mode === "import") {
       if (!(await until(() => find('[data-stage="Complete"]'), 120000)))
         throw Error("Import still running");

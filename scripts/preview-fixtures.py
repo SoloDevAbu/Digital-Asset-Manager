@@ -61,7 +61,9 @@ img.save(out/"Orbit.jpg",quality=97)
 from pillow_heif import register_heif_opener
 register_heif_opener()
 for extension in ["bmp","png","avif","heic","ico","tiff"]:
-    img.save(out/("Swatch."+extension))
+    # The ICO directory advertises 32 bpp. Its embedded PNGs need an alpha channel.
+    source = img.convert("RGBA") if extension == "ico" else img
+    source.save(out/("Swatch."+extension))
 
 frames=[]
 for i in range(16):

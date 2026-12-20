@@ -101,3 +101,19 @@ fn svg_active_content_is_never_delivered() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn decodes_generated_image_containers() -> Result<()> {
+    for ext in ["ico", "bmp", "tiff", "png", "jpg"] {
+        let name = if ext == "jpg" { "Orbit" } else { "Swatch" };
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../tests/samples/{name}.{ext}"));
+        let mime = image::ImageFormat::from_extension(ext)
+            .unwrap()
+            .to_mime_type();
+        let (_, data) = raster::render(&fixture(path, mime), 768)?;
+        let pixels = image::load_from_memory(&data)?;
+        assert!(pixels.width() > 0 && pixels.height() > 0);
+    }
+    Ok(())
+}

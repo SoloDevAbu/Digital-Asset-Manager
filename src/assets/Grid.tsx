@@ -277,9 +277,16 @@ export function Grid({
     !q.rules &&
     !q.format &&
     !(q.order === "name" && q.direction === "asc" && !q.group);
+  // Keep the viewport and preview on the same ordering while imports prepend
+  // rows. At the top, retain it until the user releases the selection or
+  // explicitly asks for the new assets.
+  const fromPreview = useRef(false);
   useLayoutEffect(() => {
     if (!pinned || !ready) return;
-    if (scroll > 0 && total > 0) pages.pinned ??= total;
+    if (preview) fromPreview.current = true;
+    else if (!pick.count || liveTotal === total) fromPreview.current = false;
+    if ((preview || fromPreview.current || scroll > 0) && total > 0)
+      pages.pinned ??= total;
     else if (pages.pinned !== undefined) {
       const changed = liveTotal > pages.pinned;
       pages.pinned = undefined;
@@ -289,7 +296,17 @@ export function Grid({
         reload((n) => n + 1);
       }
     }
-  }, [scroll > 0, ready, total, liveTotal, pages, pinned, revision]);
+  }, [
+    scroll > 0,
+    ready,
+    total,
+    liveTotal,
+    pages,
+    pinned,
+    revision,
+    preview,
+    !!pick.count,
+  ]);
 
   const wanted = new Set<number>();
   if (
@@ -689,7 +706,16 @@ export function Grid({
         onContextMenu={(e) => popup(e)}
       >
         {pages.pinned !== undefined && liveTotal > pages.pinned && (
-          <button className="new-items" onClick={() => setPosition(0)}>
+          <button
+            className="new-items"
+            onClick={() => {
+              fromPreview.current = false;
+              pages.invalidate();
+              picks.clear();
+              setPosition(0);
+              reload((n) => n + 1);
+            }}
+          >
             ↑ Show {count(liveTotal - pages.pinned)} new
           </button>
         )}
