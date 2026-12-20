@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { useState, useEffect } from "react";
+import { useState, useLayoutEffect } from "react";
 import { Lru, type Thumbs } from "../library/resources";
 import type { Asset } from "../library/types";
 
@@ -23,7 +23,7 @@ export type Source = {
 };
 export function useSource(session: number, a: Asset) {
   const [source, set] = useState<Source | null>();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (kind(a) === "other") {
       set(null);
       return;

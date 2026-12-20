@@ -3,7 +3,7 @@
 use super::*;
 use rusqlite::params;
 
-pub(super) fn read(db: &Connection, ids: &[i64]) -> Result<Value> {
+pub(crate) fn read(db: &Connection, ids: &[i64]) -> Result<Value> {
     ensure!(ids.len() <= 1_000_000, "Selection too large");
     let fields=db.prepare_cached("SELECT id,name,kind,options,hidden FROM fields ORDER BY rank,id")?.query_map([],|row|Ok(json!({
  "id":row.get::<_,i64>(0)?,"name":row.get::<_,String>(1)?,"kind":row.get::<_,String>(2)?,

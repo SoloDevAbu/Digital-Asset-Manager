@@ -156,3 +156,21 @@ for (const file of ["Locked.pdf", "Notes.pdf"])
       await expect(page.locator("canvas")).toHaveCount(0);
     },
   );
+for (const file of ["Notes.pdf", "Locked.pdf"])
+  test(
+    "inspector reads local document properties " + file,
+    async ({ page }) => {
+      await open(page, file);
+      await page.keyboard.press("Escape");
+      await page
+        .locator(".inspector")
+        .getByText("Technical metadata", { exact: true })
+        .click();
+      if (file === "Notes.pdf")
+        await expect(button(page, "Copy Pages")).toBeVisible();
+      else
+        await expect(page.locator(".details")).toContainText(
+          "Password required",
+        );
+    },
+  );

@@ -30,7 +30,12 @@ pub fn event(window: &Window, event: &WindowEvent) {
             };
             let _ = window.emit("library-drop", (kind, point));
         }
-        WindowEvent::CloseRequested { .. } => {
+        WindowEvent::CloseRequested { api, .. } => {
+            if state.drafting.load(SeqCst) || state.organizing.load(SeqCst) {
+                api.prevent_close();
+                let _ = window.emit("pending-edit", ());
+                return;
+            }
             if let Some(ctrl) = state.task.lock().unwrap().as_ref() {
                 ctrl.set("cancel");
             }
@@ -187,7 +192,7 @@ pub async fn manage_assets(
                 let (path, name) = s.with(session, |lib| {
                     let name: String =
                         lib.db
-                            .query_row("SELECT name FROM assets WHERE id=?", [id], |r| r.get(0))?;
+                            .query_row("SELECT coalesce(o.filename,a.name) FROM assets a LEFT JOIN original_names o ON o.asset=a.id WHERE a.id=?", [id], |r| r.get(0))?;
                     Ok((
                         if action == "name" {
                             PathBuf::new()

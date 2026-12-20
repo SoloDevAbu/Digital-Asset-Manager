@@ -487,10 +487,41 @@ fn discovery_profile(target: &Path, n: usize) -> Result<()> {
     let start = Instant::now();
     assert_eq!(lib.page(q.clone(), 0, 80)?.total, 10000 - 10000 / 97);
     println!("post-edit search {:?}", start.elapsed());
+    let tx = lib.db.transaction()?;
+    tx.execute_batch(
+        "INSERT INTO fields VALUES(1,'Review','text','[]',0,0);
+    INSERT INTO properties SELECT id,'c1',1,'Curated','Curated' FROM assets WHERE id<=10000;
+    UPDATE sequence SET revision=revision+1",
+    )?;
+    discovery::flush(&tx)?;
+    tx.commit()?;
+    let custom = Query {
+        rules: Some(serde_json::from_value(
+            json!({"field":"custom","id":1,"value":"Curated"}),
+        )?),
+        text: String::new(),
+        ..q.clone()
+    };
+    let start = Instant::now();
+    assert_eq!(lib.page(custom.clone(), 0, 80)?.total, 10000 - 10000 / 97);
+    println!("custom indexed selection {:?}", start.elapsed());
+    assert_eq!(
+        lib.page(
+            Query {
+                text: "Curated".into(),
+                ..q.clone()
+            },
+            0,
+            80
+        )?
+        .total,
+        10000 - 10000 / 97
+    );
     let start = Instant::now();
     let tx = lib.db.transaction()?;
     call(&tx, json!({"action":"rebuild"}))?;
     tx.commit()?;
+    assert_eq!(lib.page(custom, 0, 80)?.total, 10000 - 10000 / 97);
     assert_eq!(lib.page(q, 0, 80)?.total, 10000 - 10000 / 97);
     println!(
         "{n} {links} relationships, rebuild + verify {:?}, discovery passed",

@@ -1,3 +1,4 @@
+import { pending } from "./assets/properties";
 import { Discovery, useSearch } from "./discovery/store";
 import { Editor } from "./discovery/Editor";
 import { Chips } from "./discovery/Search";
@@ -100,7 +101,7 @@ function Details({
   const { focus, count } = usePick(picks);
   return (
     <Inspector
-      key={count > 1 ? "many" : focus?.asset.id}
+      key={count > 1 ? "many" : (focus?.asset.id ?? "empty")}
       multiple={count > 1}
       asset={focus?.asset}
       {...props}
@@ -122,6 +123,10 @@ export function App() {
   const { scope } = options;
   const change: Change = useCallback(
     (patch) => {
+      if (patch.inspector === false && pending()) {
+        fail("Save or cancel your inspector edit first.");
+        return;
+      }
       if (
         (patch.order && patch.order !== prefs.order) ||
         (patch.direction && patch.direction !== prefs.direction) ||
@@ -182,6 +187,12 @@ export function App() {
   useEffect(() => () => cache.dispose(), [cache]);
   async function action(a: Action, name?: string) {
     if (switching.current || !isTauri()) return;
+    if (pending()) {
+      fail(
+        "Save or cancel the pending inspector edit before switching libraries.",
+      );
+      return;
+    }
     if (a === "create" && !name) {
       setDialog("create");
       return;
@@ -261,7 +272,11 @@ export function App() {
         q.scope === "all" &&
         !q.text &&
         !q.rules &&
-        !["favorite", "stars"].includes(q.order);
+        !["favorite", "stars"].includes(q.order) &&
+        !(
+          q.order === "name" &&
+          (request.name === "name" || action === "undo" || action === "redo")
+        );
       const direct = (request.ids as number[] | undefined)?.[0];
       const simple =
         stable &&
@@ -270,13 +285,15 @@ export function App() {
           pick.revision === (result.revision ?? 0) - 1 ||
           !real);
       const patch =
-        kind === "favorite"
-          ? { favorite: value === 2 ? !pick.focus?.asset.favorite : !!value }
-          : kind === "rating"
-            ? { stars: Number(value) }
-            : kind === "label"
-              ? { label: Number(value) || null }
-              : {};
+        action === "property" && request.name === "name"
+          ? { name: String(request.description).trim().replace(/\s+/g, " ") }
+          : kind === "favorite"
+            ? { favorite: value === 2 ? !pick.focus?.asset.favorite : !!value }
+            : kind === "rating"
+              ? { stars: Number(value) }
+              : kind === "label"
+                ? { label: Number(value) || null }
+                : {};
       if (simple && direct !== undefined && value !== 2) {
         current.patch(direct, patch, result.revision || current.revision);
       } else if (
@@ -623,6 +640,7 @@ export function App() {
                       session={session}
                       cache={cache}
                       close={() => change({ inspector: false })}
+                      manage={manage}
                       update={update}
                       revision={revision}
                     />

@@ -46,7 +46,19 @@ fn tags(m: &MetadataRevision, out: &mut Report) {
         out.put(key, &t.value);
     }
 }
-pub(super) fn parse(file: File, len: u64, out: &mut Report) -> Result<()> {
+pub(super) fn parse(mut file: File, len: u64, out: &mut Report) -> Result<()> {
+    let mut header = [0; 10];
+    file.read_exact(&mut header)?;
+    if header.starts_with(b"ID3") {
+        let size = header[6..]
+            .iter()
+            .fold(0usize, |n, &x| (n << 7) | usize::from(x));
+        ensure!(
+            header[6..].iter().all(|x| *x < 128) && size <= 2 << 20,
+            "Oversized ID3 tag"
+        );
+    }
+    file.rewind()?;
     let stream = MediaSourceStream::new(
         Box::new(Budget(file, 4 << 20, Instant::now())),
         Default::default(),

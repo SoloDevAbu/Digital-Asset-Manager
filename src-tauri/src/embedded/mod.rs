@@ -1,5 +1,6 @@
 //! Latest selection wins. Only one parser owns the scratch space. Duplicate
 //! requests recheck the cache after acquiring the gate. Never take a path via IPC.
+mod containers;
 mod movie;
 mod picture;
 mod sound;
@@ -145,6 +146,16 @@ fn extract(mut file: File, ext: &str, len: u64, live: &dyn Fn() -> bool) -> Repo
         "wav" | "flac" | "mp3" | "ogg" => {
             let _ = sound::parse(file, len, &mut out);
         }
+        "mkv" | "webm" | "avi" => {
+            let mut b = Vec::new();
+            if file.take(512 << 10).read_to_end(&mut b).is_ok() && active() {
+                if ext == "avi" {
+                    containers::avi(&b, len, &mut out);
+                } else {
+                    containers::matroska(&b, len, &mut out);
+                }
+            }
+        }
         "jpeg" | "jpg" | "webp" | "png" | "bmp" | "gif" | "tif" | "tiff" | "ico" => {
             let mut bytes = Vec::new();
             if file
@@ -171,6 +182,9 @@ mod tests {
             ("Swatch.png", "Alpha channel"),
             ("Loop.mp4", "Video resolution"),
             ("Loop.mov", "Video codec"),
+            ("Loop.webm", "Video codec"),
+            ("Loop.mkv", "Video codec"),
+            ("Loop.avi", "Video resolution"),
             ("Sound.wav", "Duration"),
             ("Sound.flac", "Audio channels"),
             ("Sound.mp3", "Sample rate"),

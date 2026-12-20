@@ -8,6 +8,7 @@ import {
 import {
   getDocument,
   PDFDataRangeTransport,
+  PDFDateString,
   PDFWorker,
   TextLayer,
   type PDFDocumentProxy,
@@ -34,11 +35,17 @@ class LocalPDF extends PDFDataRangeTransport {
   constructor(
     private src: Source,
     private fail: () => void,
+    private budget = Infinity,
   ) {
     super(src.bytes, null, true);
   }
   requestDataRange(begin: number, end: number) {
     const signal = this.aborter.signal;
+    this.budget -= end - begin;
+    if (begin < 0 || end > this.src.bytes || end <= begin || this.budget < 0) {
+      this.fail();
+      return;
+    }
     const read = async () => {
       const data = new Uint8Array(end - begin);
       for (let i = begin; i < end; i += 1048576) {
@@ -546,4 +553,74 @@ function Reader({ doc }: { doc: PDFDocumentProxy }) {
       </div>
     </div>
   );
+}
+
+// Document information uses the same private range lease as the viewer. No
+// pages, fonts, images, annotations or JavaScript need to be rendered.
+export async function pdfInfo(src: Source, signal: AbortSignal) {
+  if (src.bytes > 128 << 20) throw Error();
+  const bytes = await (await fetch(worker, { signal })).blob();
+  signal.throwIfAborted();
+  const url = URL.createObjectURL(
+    new Blob([bytes], { type: "text/javascript" }),
+  );
+  let port: Worker | undefined,
+    pdfWorker: PDFWorker | undefined,
+    task: ReturnType<typeof getDocument> | undefined;
+  const range = new LocalPDF(src, () => stop(), 8 << 20);
+  const stop = () => {
+    range.abort();
+    void task?.destroy().catch(() => {});
+    port?.terminate();
+  };
+  try {
+    port = new Worker(url, { type: "module" });
+    pdfWorker = PDFWorker.create({ port });
+    task = getDocument({
+      range,
+      worker: pdfWorker,
+      disableAutoFetch: true,
+      disableStream: true,
+      rangeChunkSize: 65536,
+      enableXfa: false,
+      useWorkerFetch: false,
+    });
+    signal.addEventListener("abort", stop, { once: true });
+    const doc = await task.promise;
+    const { info } = (await doc.getMetadata()) as unknown as {
+      info: Record<string, unknown>;
+    };
+    const values: Record<string, string> = { Pages: String(doc.numPages) };
+    if ("EncryptFilterName" in info)
+      values.Encryption = info.EncryptFilterName
+        ? String(info.EncryptFilterName)
+        : "None";
+    for (const [key, label] of Object.entries({
+      PDFFormatVersion: "PDF version",
+      Title: "Title",
+      Author: "Author",
+      Subject: "Subject",
+      Keywords: "Keywords",
+      CreationDate: "Created",
+      ModDate: "Modified",
+    })) {
+      const v = info[key];
+      if (typeof v === "string" && v) {
+        const date = key.endsWith("Date")
+          ? PDFDateString.toDateObject(v)
+          : null;
+        values[label] = date?.toLocaleString() || v.slice(0, 512);
+      }
+    }
+    return values;
+  } catch (e) {
+    if ((e as Error).name === "PasswordException")
+      return { Encryption: "Password required" } as Record<string, string>;
+    throw e;
+  } finally {
+    signal.removeEventListener("abort", stop);
+    stop();
+    pdfWorker?.destroy();
+    URL.revokeObjectURL(url);
+  }
 }

@@ -207,6 +207,19 @@ fn import_to_destinations_preserves_originals_across_reopen() -> Result<()> {
         assert_eq!(run.imported, 1);
         let id = ids(&mut lib, &format!("{k}:1"))?[0];
         let path = lib.root.join(lib.detail(id)?.path);
+        let old_hash = lib.detail(id)?.digest;
+        apply(
+            &mut lib,
+            json!({"action":"property","name":"name","description":"Catalog only"}),
+            &[id],
+        )?;
+        apply(
+            &mut lib,
+            json!({"action":"property","name":"copyright","description":"Studio"}),
+            &[id],
+        )?;
+        assert_eq!(old_hash, lib.detail(id)?.digest);
+        assert_eq!(path, lib.root.join(lib.detail(id)?.path));
         apply(
             &mut lib,
             json!({"action":"assign","kind":"tag","name":"Trips"}),
@@ -423,6 +436,12 @@ fn edit_during_import_does_not_retarget_the_next_batch() -> Result<()> {
                     &[1, 2],
                 )
                 .unwrap();
+                apply(
+                    &mut lib,
+                    json!({"action":"property","name":"project","description":"Sunrise"}),
+                    &[1, 2],
+                )
+                .unwrap();
                 edited = true;
             }
         },
@@ -431,6 +450,11 @@ fn edit_during_import_does_not_retarget_the_next_batch() -> Result<()> {
     assert_eq!(result.imported, 1);
     assert_eq!(ids(&mut lib, "tag:1")?, [1, 2]);
     assert_eq!(lib.info(1)?.counts["untagged"], 3);
+    assert_eq!(
+        metadata::read(&lib.db, &[1, 2])?["values"]["project"],
+        "Sunrise"
+    );
+    apply(&mut lib, json!({"action":"undo"}), &[])?;
     apply(&mut lib, json!({"action":"undo"}), &[])?;
     assert_eq!(lib.info(1)?.counts["untagged"], 5);
     Ok(())
@@ -538,6 +562,10 @@ fn metadata_history_search_and_validation() -> Result<()> {
     apply(&mut lib, f.clone(), &[])?;
     assert!(apply(&mut lib, set("c1", "Bogus"), &[1]).is_err());
     apply(&mut lib, set("c1", "Draft"), &[1, 2])?;
+    let smart = crate::discovery::dispatch(
+        &lib.db,
+        json!({"action":"save","name":"Drafts","kind":"smart","color":"#7788ee","icon":"spark","rule":{"field":"custom","id":1,"value":"Draft"}}),
+    )?;
     f["name"] = json!("Stage");
     f["id"] = json!(1);
     apply(&mut lib, f.clone(), &[])?;
@@ -546,6 +574,10 @@ fn metadata_history_search_and_validation() -> Result<()> {
     drop(lib);
     let mut lib = library::open(&dir.path().join("Studio"))?;
     assert_eq!(lookup(&lib.db, "Draft")?, 2);
+    assert_eq!(
+        crate::discovery::dispatch(&lib.db, json!({"action":"counts","ids":[smart]}))?[0][1],
+        2
+    );
     let page = lib.page(
         Query {
             scope: "all".into(),

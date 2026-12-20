@@ -1,10 +1,7 @@
-import {
-  useRef,
-  useLayoutEffect,
-  useState,
-  useEffect,
-  type CSSProperties,
-} from "react";
+import { notes, type Mark } from "../assets/properties";
+import { Markers } from "../assets/PropertyEditor";
+import { useRead } from "../organization/store";
+import { useRef, useLayoutEffect, useState, type CSSProperties } from "react";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { Preview } from "../assets/Preview";
 import { useOrg } from "../organization/store";
@@ -54,7 +51,7 @@ function Raster({
   const [rate, speed] = useState(1);
   const img = useRef<HTMLImageElement>(null);
   const opened = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let alive = true;
     let cancel: (() => void) | undefined;
     const load = () => {
@@ -184,6 +181,10 @@ export function Picture({
 }: Props) {
   const { lib, cache } = useOrg();
   const source = useSource(lib.session, a);
+  const raw = useRead<string>({ action: "markers", id: a.id });
+  const marks = notes(raw)
+    .map((n) => n.mark)
+    .filter((m): m is Mark => !!m);
   const ref = useRef<HTMLDivElement>(null);
   const [[w, h], measure] = useState([1, 1]);
   const [[iw, ih], dimensions] = useState([a.width || 800, a.height || 600]);
@@ -312,6 +313,14 @@ export function Picture({
           }
         >
           <Raster {...{ a, source, edge, manager, active, dimensions }} />
+        </div>
+      )}
+      {marks.length > 0 && (
+        <div
+          className="artwork annotation-layer"
+          style={{ width: iw, height: ih, transform }}
+        >
+          <Markers marks={marks} scale={ratio} />
         </div>
       )}
       {source === null && (

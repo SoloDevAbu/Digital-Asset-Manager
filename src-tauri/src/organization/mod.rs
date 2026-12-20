@@ -2,6 +2,7 @@
 //! before releasing the reader and recheck its revision inside the writer.
 mod edits;
 mod metadata;
+pub(crate) use metadata::read as properties;
 mod nodes;
 mod read;
 #[cfg(test)]
@@ -88,7 +89,22 @@ pub async fn org_read(
             return Ok(result);
         }
         s.with(session, |lib| match request.action.as_str() {
-            "properties" => metadata::read(&lib.db, &request.ids),
+            "properties" => {
+                ensure!(
+                    request.ids.len() <= 1000,
+                    "Use a selection for more than 1000 assets"
+                );
+                metadata::read(&lib.db, &request.ids)
+            }
+            "markers" => {
+                let text: Option<String> = lib
+                    .db
+                    .prepare_cached(
+                        "SELECT (SELECT value FROM properties WHERE asset=? AND key='notes')",
+                    )?
+                    .query_row([request.id], |row| row.get(0))?;
+                Ok(json!(text))
+            }
             "browse" => read::browse(&lib.db, &request),
             "trail" => read::trail(&lib.db, &request),
             "summary" => {

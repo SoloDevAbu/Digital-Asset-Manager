@@ -285,3 +285,40 @@ fn upgrade_v4_indexes_metadata_and_names_once() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn metadata_migration_rolls_back_ddl_and_version() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    for sql in [
+        include_str!("../../migrations/001.sql"),
+        include_str!("../../migrations/002.sql"),
+        include_str!("../../migrations/003.sql"),
+        include_str!("../../migrations/004.sql"),
+        include_str!("../../migrations/005.sql"),
+    ] {
+        db.execute_batch(sql)?
+    }
+    db.execute_batch("CREATE TABLE properties(bad TEXT)")?;
+    {
+        let tx = db.transaction()?;
+        assert!(tx
+            .execute_batch(include_str!("../../migrations/006.sql"))
+            .is_err());
+    }
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+        5
+    );
+    assert!(!db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='fields'")?
+        .exists([])?);
+    db.execute_batch("DROP TABLE properties")?;
+    let tx = db.transaction()?;
+    tx.execute_batch(include_str!("../../migrations/006.sql"))?;
+    tx.commit()?;
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+        6
+    );
+    Ok(())
+}

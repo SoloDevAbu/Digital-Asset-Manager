@@ -112,6 +112,7 @@ pub(super) fn parse(
         let mut data = vec![0; (size - start) as usize];
         file.read_exact(&mut data).ok()?;
         let h = child(&data, b"mvhd")?;
+        out.put("Container", "ISO BMFF / QuickTime");
         if let Some(d) = duration(h) {
             out.duration(d, len);
         }

@@ -24,6 +24,11 @@ export const fields = {
   modified: "Date modified",
   description: "Description",
   source: "Source URL",
+  notes: "Notes",
+  author: "Author",
+  license: "License",
+  copyright: "Copyright holder",
+  custom: "Custom field",
   extra: "Other metadata",
 };
 export type Field = keyof typeof fields;
