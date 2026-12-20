@@ -5,6 +5,7 @@
 mod catalog;
 mod discover_commands;
 mod discovery;
+mod embedded;
 mod import;
 mod library;
 mod manage;
@@ -33,6 +34,7 @@ use tauri::{AppHandle, Manager};
 #[derive(Default)]
 struct State {
     viewer: preview::Manager,
+    inspector: embedded::Manager,
     organizing: std::sync::atomic::AtomicBool,
     cancel_edit: Arc<std::sync::atomic::AtomicBool>,
     active: Mutex<Option<Library>>,
@@ -155,6 +157,7 @@ async fn library_action(
         }
         state.session.store(session, SeqCst);
         state.viewer.clear();
+        state.inspector.clear();
         state.latest.store(0, SeqCst);
         *state.retry.lock().unwrap() = None;
         state.dropped.lock().unwrap().clear();
@@ -421,6 +424,9 @@ fn main() {
             library_action,
             page,
             detail,
+            embedded::technical,
+            embedded::cancel_technical,
+            embedded::copy_text,
             update,
             thumbnail,
             trim_cache,
