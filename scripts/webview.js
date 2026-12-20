@@ -67,6 +67,171 @@
     key("z", { ctrlKey: true, shiftKey: true });
     await wait('[aria-label="Label Blue"][aria-pressed=true]');
   }
+  const toolbar = () => find('[aria-label="Search assets"]');
+  function typeSearch(value) {
+    const input = toolbar();
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    ).set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  const diagnostics = {};
+  async function results(value) {
+    const start = performance.now();
+    typeSearch(value);
+    while (find(".grid-scroll")?.dataset.search !== value || !find(".tile")) {
+      if (performance.now() - start > 12000)
+        throw Error(
+          "Search timed out " +
+            value +
+            " " +
+            document.body.innerText.slice(-600),
+        );
+      await frame();
+    }
+    await frame();
+    const elapsed = performance.now() - start;
+    if (window.__searchBench) (diagnostics[value] ??= []).push(elapsed);
+    return elapsed;
+  }
+  async function searchCheck(capture = false) {
+    await results("tag:sunlit label:blue rating:>=3");
+    if (
+      !find(".tile[data-managed=true]") ||
+      find(".discovery-bar strong").textContent !== "1 result"
+    )
+      throw Error("Combined filter missed the imported asset");
+    if (capture) {
+      await results("type:image ext:jpg width:<=306 -tag:archived");
+      await ready();
+      await mark("Dark-Search");
+      await sleep(1400);
+    }
+    find('[aria-label="Create smart folder from search"]').click();
+    const name = await wait('.definition [aria-label="Name"]');
+    enter(name, "Studio selects");
+    enter(find('[aria-label="Group name"]'), "Reference");
+    await wait(".results-preview strong");
+    if (capture) {
+      await mark("Dark-Rules");
+      await sleep(1400);
+    }
+    [...document.querySelectorAll(".editor-foot button")]
+      .find((b) => b.textContent === "Save")
+      .click();
+    const saved = await wait('.saved button[title="Studio selects"]');
+    saved.click();
+    await wait('.grid-scroll[data-search=""] .tile[data-managed=true]');
+    await ready();
+    if (capture) {
+      await mark("Dark-Smart");
+      await sleep(1400);
+      find('[aria-label="Advanced filters"]').click();
+      await wait(".results-preview strong");
+      await mark("Dark-Filters");
+      await sleep(1400);
+      find('[aria-label="Dismiss"]').click();
+    }
+    find("nav button").click();
+    while (find(".discovery-bar")) await frame();
+    (await wait(".tile[data-managed=true]")).click();
+    await wait(".identity code");
+  }
+  async function searchProfile() {
+    if (window.__mapped) {
+      toolbar().focus();
+      (await wait('[aria-label="Search preferences"]')).click();
+      (await wait('.finder-settings input[type="checkbox"]:last-of-type'))
+        .closest(".finder-settings")
+        .querySelectorAll('input[type="checkbox"]')[1]
+        .click();
+      find('[aria-label="Dismiss"]').click();
+      await wait(".tile");
+    }
+    if (window.__importBench) {
+      await importFiles();
+      await wait(".tile[data-managed=true]");
+    }
+    await mark("typing");
+    let last = performance.now(),
+      live = true;
+    const frames = [];
+    function sample(t) {
+      if (live) {
+        if (t > last) frames.push(t - last);
+        last = t;
+        requestAnimationFrame(sample);
+      }
+    }
+    requestAnimationFrame(sample);
+    const times = [],
+      filters = [],
+      rapid = [],
+      suggest = [];
+    const summary = (a) => {
+      a.sort((a, b) => a - b);
+      return {
+        n: a.length,
+        p50: a[Math.floor(a.length * 0.5)],
+        p95: a[Math.ceil(a.length * 0.95) - 1],
+      };
+    };
+    // Mark equal blocks in one live WebView so the process sampler can
+    // distinguish cache warmup from continued growth across hundreds of searches.
+    const rounds = window.__searchSoak ? 60 : 12;
+    for (let i = 0; i < rounds; i++) {
+      if (i > 0 && i % 12 === 0) await mark("typing-" + (i / 12 + 1));
+      toolbar().focus();
+      const t = performance.now();
+      typeSearch("tag:nat");
+      while (!find(".suggest [role=option]")?.textContent.includes("Nature")) {
+        if (performance.now() - t > 5000) throw Error("Autocomplete timed out");
+        await frame();
+      }
+      suggest.push(performance.now() - t);
+      // Keep real input focus for the full burst.
+      for (const term of ["s", "so", "sol", "sols"]) {
+        typeSearch(term);
+        await sleep(18);
+      }
+      rapid.push(await results("solstice"));
+      for (const term of ["arch", "amber", "*stice*"])
+        times.push(await results(term));
+      for (const term of [
+        "solstice ext:jpg rating:>=4",
+        "type:image width:>=3840 size:>5MB rating:>=4",
+      ])
+        filters.push(await results(term));
+      await results("");
+      toolbar().blur();
+    }
+    live = false;
+    const during = !!window.__importBench && !find('[data-stage="Complete"]');
+    if (window.__importBench) {
+      const end = performance.now() + 160000;
+      while (!find('[data-stage="Complete"]')) {
+        if (performance.now() > end) throw Error("Import stalled");
+        await sleep(50);
+      }
+    }
+    await mark("recovery");
+    await sleep(15000);
+    await send(
+      JSON.stringify({
+        perTerm: Object.fromEntries(
+          Object.entries(diagnostics).map(([k, v]) => [k, summary(v)]),
+        ),
+        times: summary(times),
+        filters: summary(filters),
+        rapid: summary(rapid),
+        suggest: summary(suggest),
+        frames: summary(frames),
+        slow: frames.filter((t) => t > 25).length,
+        during,
+      }),
+    );
+  }
   async function organizationProfile() {
     const capture = async (label) => {
       await frame();
@@ -146,6 +311,7 @@
       }
     }
     await view("Grid");
+    await searchCheck(true);
     await send("capture");
   }
   async function profile() {
@@ -322,6 +488,7 @@
       await (await wait(".details img")).decode();
       const digest = find(".identity code").textContent;
       await organizationCheck();
+      await searchCheck();
       for (const mode of ["Masonry", "List", "Gallery", "Grid"]) {
         await view(mode);
         await wait(".tile[data-managed=true][aria-selected=true]");
@@ -350,13 +517,17 @@
       await wait("footer .ready");
       await Promise.all([...document.images].map((img) => img.decode()));
       await send(
-        "webview, library, preview, favorite, import, duplicate, trash, restore, settings, four views, tagging, rating, label undo and redo",
+        "webview, library, preview, favorite, import, duplicate, trash, restore, settings, four views, tagging, rating, label undo and redo, search and smart folders",
       );
       return;
     }
     await sleep(5000);
     await mark("idle");
     await sleep(10000);
+    if (window.__searchBench) {
+      await searchProfile();
+      return;
+    }
     if (window.__organize && !window.__importBench) {
       await organizationProfile();
       return;

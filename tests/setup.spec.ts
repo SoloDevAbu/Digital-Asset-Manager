@@ -41,7 +41,7 @@ test("local library browsing, interaction and settings work offline", async ({
   await button("3 stars").click();
   await expect(button("3 stars")).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("ControlOrMeta+k");
-  const search = page.getByRole("textbox", { name: "Search assets" });
+  const search = page.getByRole("combobox", { name: "Search assets" });
   await expect(search).toBeFocused();
   await search.fill("amber");
   await expect(tiles.first()).toContainText("Amber");

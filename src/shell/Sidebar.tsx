@@ -1,3 +1,5 @@
+import { Saved } from "../discovery/Saved";
+import { useFinder } from "../discovery/store";
 import {
   ChevronDown,
   Clock3,
@@ -108,6 +110,7 @@ export function Sidebar({
   toggle: () => void;
   action: (a: Action) => void;
 }) {
+  const { active } = useFinder();
   return (
     <>
       <div className="brand" title="Digital Asset Manager">
@@ -127,7 +130,7 @@ export function Sidebar({
             <button
               key={id}
               disabled={!lib}
-              aria-current={scope === id ? "page" : undefined}
+              aria-current={!active && scope === id ? "page" : undefined}
               onClick={() => go(id)}
             >
               <I size={17} />
@@ -136,6 +139,7 @@ export function Sidebar({
             </button>
           );
         })}
+        {lib && <Saved key={"smart" + lib.session} />}
         {lib && (
           <Trees
             key={lib.session}

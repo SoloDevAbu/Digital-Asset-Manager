@@ -1,12 +1,20 @@
 # Digital Asset Manager
 
-A local desktop library for creative assets. Phase 4 adds nested folders, collections, tags, ratings and color labels to Grid, Masonry, List and Gallery. The app supports managed file and folder imports, Trash and restoration, creating, opening, closing and restoring libraries, browsing assets, prefix search, format filtering, sorting, ratings, favorites and inspection. The first view offers **New library** and **Open library**. Choose a parent folder when creating a library and the folder containing `library.json` when opening one. The library selector includes information and Close library.
+A local desktop library for creative assets. Phase 5 adds offline full-text search, advanced filters, saved searches and smart folders to Grid, Masonry, List and Gallery. The app supports managed file and folder imports, Trash and restoration, creating, opening, closing and restoring libraries, browsing assets, prefix search, format filtering, sorting, ratings, favorites and inspection. The first view offers **New library** and **Open library**. Choose a parent folder when creating a library and the folder containing `library.json` when opening one. The library selector includes information and Close library.
 
 New libraries start empty. Open **Import** to choose multiple files or folders, or drop them anywhere in the desktop window. The app copies files into the selected library and skips identical content. Keep the source until you verify your copies. You can minimize the activity panel, pause, resume, retry errors or cancel. Completed copies remain in the library. You can keep browsing during import. In the default newest-first view, scroll back to the top to see newly added items.
 
 Click to select. Hold Command on macOS or Ctrl on Windows and Linux to toggle assets. Shift extends a range. Drag a rectangle to select visible items or use Command/Ctrl + A for all matches. The floating selection bar opens the managed copy, reveals it in the file manager, copies its name or path, changes favorites and moves items to Trash. Open Trash to restore, delete selected copies permanently or empty it. Permanent deletion requires confirmation. External sources stay in place.
 
-**Before opening a Phase 1, 2 or 3 library**, close the old app and back up the whole directory. Opening it upgrades the database transactionally. Use a backup to return to the previous version. One process at a time can hold a library open.
+**Before opening a Phase 1–4 library**, close the old app and back up the whole directory. Opening it upgrades the database transactionally. Use a backup to return to the previous version. One process at a time can hold a library open.
+
+## Find assets
+
+Press **Ctrl/Command + F** to search the current section. Try `dashboard tag:design ext:png rating:>=4`, `folder:"UI Design" -tag:archived` or `favorite:true added:30d`. Use quotes for a phrase or `*board*` for a filename fragment. Search results show a count and highlight matched filename text. **Entire library** expands a scoped search. Back and Forward revisit recent queries.
+
+Press **Ctrl/Command + Shift + F** for nested ALL/ANY rules, ranges and exclusions. Use the bookmark or sparkles beside the results to save a search or create a smart folder. The **…** next to a saved item opens its rules, group, appearance and management actions. Search preferences in the suggestion menu control typing delay, optional typo matching, local history and index maintenance.
+
+Read the [syntax, examples, limits and benchmark guide](docs/discovery.md) before upgrading large libraries. Allow time and free space for a one-time transactional filename index build. All discovery runs locally.
 
 ## Organize a library
 
@@ -66,8 +74,8 @@ Choose 1000, 10000, 100000 or 500000. Use `metadata` instead of `photos` to skip
 | `pnpm test` | Vitest components, settings, caches, queue and layout |
 | `pnpm test:e2e` | After building, Playwright serves dist on 4173 with an injected test bridge, tests offline interaction and captures screenshots |
 | `cargo fmt --manifest-path src-tauri/Cargo.toml --check` | Rust formatting |
-| `pnpm test:rust` | Import, duplicate, cancellation, recovery, migration, cache, Trash and 100K database tests |
-| `pnpm test:native` | Builds a temporary test catalog and an instrumented debug binary, imports real JPEGs through the webview and Rust IPC, checks all four views, duplicate handling, Trash and restoration and saves reports/native.log |
+| `pnpm test:rust` | Import, duplicate, cancellation, recovery, migration, cache, Trash search, smart folders and large database tests |
+| `pnpm test:native` | Builds a temporary test catalog and an instrumented debug binary, imports real JPEGs through the webview and Rust IPC, checks all four views, duplicate handling, Trash, restoration and smart folder conversion and saves reports/native.log |
 
 Reports include JUnit XML, PNGs and Playwright failure traces. Native smoke uses a graphical session or the Cloud runner. Native tests exercise DOM interaction inside the webview. Manual platform testing covers the operating system folder picker, installer UX and signing.
 

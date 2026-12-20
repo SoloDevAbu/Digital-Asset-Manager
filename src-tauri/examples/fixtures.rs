@@ -1,7 +1,9 @@
 //! Standalone development tool. Never linked into the application.
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 #[path = "../src/catalog.rs"]
 mod catalog;
+#[path = "../src/discovery/mod.rs"]
+mod discovery;
 #[path = "../src/library.rs"]
 mod library;
 #[path = "../src/storage.rs"]
@@ -54,7 +56,11 @@ fn main() -> Result<()> {
         "Expected photos or metadata"
     );
     generate(target, count, args[3] == "photos")?;
-    benchmark(target, count)
+    benchmark(target, count)?;
+    if std::env::var_os("DAM_SEARCH_FIXTURE").is_some() {
+        discovery_profile(target, count)?;
+    }
+    Ok(())
 }
 
 pub fn generate(target: &Path, count: usize, photos: bool) -> Result<()> {
@@ -161,6 +167,25 @@ pub fn generate(target: &Path, count: usize, photos: bool) -> Result<()> {
  DELETE FROM search WHERE rowid>(SELECT total FROM counts WHERE scope='all');
  INSERT INTO search(search) VALUES('optimize');
  ANALYZE;")?;
+    let used = || {
+        tx.query_row(
+            "SELECT (page_count-freelist_count)*4096 FROM pragma_page_count,pragma_freelist_count",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+    };
+    let prior = used()?;
+    let start = Instant::now();
+    tx.execute_batch(
+        "INSERT INTO name_parts(rowid,name) SELECT id,name FROM assets;
+    INSERT INTO name_parts(name_parts) VALUES('optimize');",
+    )?;
+    discovery::flush(&tx)?;
+    println!(
+        "additional FTS {} bytes, built in {:?}",
+        used()? - prior,
+        start.elapsed()
+    );
     tx.commit()?;
     fs::File::create_new(target.join(".dam-fixture"))?;
     Ok(())
@@ -318,5 +343,158 @@ fn large_library_ranges_and_fts_match_their_assets() -> Result<()> {
         |r| r.get(3),
     )?;
     assert!(plan.contains("PRIMARY KEY"));
+    Ok(())
+}
+
+// CI asserts correctness, workload sizes and plan shape. Keep latencies diagnostic.
+fn discovery_profile(target: &Path, n: usize) -> Result<()> {
+    use serde_json::json;
+    let mut lib = library::open(target)?;
+    let links: i64 = lib
+        .db
+        .query_row("SELECT count(*) FROM asset_tags", [], |r| r.get(0))?;
+    assert!(links >= 4 * n as i64);
+    lib.db.execute_batch(r#"WITH RECURSIVE x(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM x WHERE i<1024)
+    INSERT INTO discoveries(kind,name,category,icon,color,position,version,rule)
+    SELECT 'smart','Keyword '||i,'References','spark','#8371e6',i,1,json_object('field','all','children',json_array(json_object('field','tag','value','Keyword '||(i+6)))) FROM x;"#)?;
+    let call = |db: &rusqlite::Connection, v| discovery::dispatch(db, v);
+    let many = json!({"action":"counts","ids":(1..=12).collect::<Vec<_>>()});
+    let suggest = json!({"action":"suggest","text":"key","limit":20});
+    let sample = |label: &str, mut test: Box<dyn FnMut() -> Result<usize> + '_>| -> Result<()> {
+        let mut values = Vec::new();
+        let mut size = 0;
+        for _ in 0..20 {
+            let start = Instant::now();
+            size = test()?;
+            values.push(start.elapsed())
+        }
+        values.sort();
+        println!(
+            "{n} {label} p50 {:?} p95 {:?} payload {size} B",
+            values[10], values[18]
+        );
+        Ok(())
+    };
+    for (name, q) in [("suggest", suggest), ("counts", many)] {
+        sample(
+            name,
+            Box::new(|| {
+                let v = call(&lib.db, q.clone())?;
+                if name == "counts" {
+                    assert_eq!(v.as_array().unwrap().len(), 12)
+                } else {
+                    assert!(!v["options"].as_array().unwrap().is_empty())
+                }
+                Ok(serde_json::to_vec(&v)?.len())
+            }),
+        )?;
+    }
+    for (sql, index) in [
+        (
+            "SELECT rowid FROM name_parts WHERE name_parts MATCH 'abc'",
+            "VIRTUAL TABLE INDEX",
+        ),
+        ("SELECT asset FROM asset_tags WHERE tag=11", "tag_assets"),
+        (
+            "SELECT id FROM assets WHERE trashed=0 AND width>=3840",
+            "by_width",
+        ),
+        (
+            "SELECT id FROM assets WHERE trashed=0 AND name='photo' COLLATE NOCASE",
+            "by_name",
+        ),
+    ] {
+        let plan: String = lib
+            .db
+            .query_row(&format!("EXPLAIN QUERY PLAN {sql}"), [], |r| r.get(3))?;
+        assert!(plan.contains(index), "{plan}");
+        println!("{plan}");
+    }
+    let base = Query {
+        scope: "all".into(),
+        order: "added".into(),
+        relevance: true,
+        ..Default::default()
+    };
+    let nested = json!({"field":"all","children":[{"field":"any","children":[{"field":"tag","value":"Keyword 997"},{"field":"tag","value":"Keyword 998"}]},{"field":"size","op":"gt","value":"1KB"}]});
+    for (label, text) in [
+        ("exact", "name:\"Solstice Arches 000001.jpg\""),
+        ("prefix", "sols"),
+        ("partial", "*stice*"),
+        ("combined", "solstice ext:jpg rating:>=4"),
+        ("filter", "type:image width:>=3840 size:>5MB rating:>=4"),
+        ("tag", "tag:\"Keyword 997\""),
+        ("nested", ""),
+    ] {
+        let q = Query {
+            text: text.into(),
+            rules: if text.is_empty() {
+                Some(serde_json::from_value(nested.clone())?)
+            } else {
+                None
+            },
+            ..base.clone()
+        };
+        sample(
+            label,
+            Box::new(|| {
+                lib.view = None;
+                let p = lib.page(q.clone(), 0, 80)?;
+                ensure!(p.total > 0, "No results for {label}");
+                Ok(serde_json::to_vec(&p)?.len())
+            }),
+        )?;
+    }
+    let q = Query {
+        text: "width:>=100".into(),
+        ..base.clone()
+    };
+    let p = lib.page(q.clone(), 0, 80)?;
+    let last = lib.page(q.clone(), p.total - 1, 80)?;
+    assert_eq!(last.items.len(), 1);
+    let start = Instant::now();
+    let ids = lib.resolve(catalog::RangeSelection {
+        query: q,
+        revision: p.revision,
+        ranges: vec![(0, p.total)],
+        total: p.total,
+    })?;
+    assert_eq!(ids.len(), p.total);
+    assert_eq!(last.items[0].id, *ids.last().unwrap());
+    println!("select-all {} {:?}", ids.len(), start.elapsed());
+    lib.db.progress_handler(1000, Some(|| true));
+    let err = lib.page(
+        Query {
+            text: "size:>1".into(),
+            ..base.clone()
+        },
+        0,
+        80,
+    );
+    lib.db.progress_handler(0, None::<fn() -> bool>);
+    assert!(err.is_err());
+    let start = Instant::now();
+    let tx = lib.db.transaction()?;
+    tx.execute_batch("UPDATE metadata SET description='Bulk changed' WHERE asset<=10000")?;
+    discovery::flush(&tx)?;
+    tx.execute_batch("UPDATE sequence SET revision=revision+1")?;
+    tx.commit()?;
+    println!("10000 metadata updates {:?}", start.elapsed());
+    let q = Query {
+        text: "Bulk".into(),
+        ..base
+    };
+    let start = Instant::now();
+    assert_eq!(lib.page(q.clone(), 0, 80)?.total, 10000 - 10000 / 97);
+    println!("post-edit search {:?}", start.elapsed());
+    let start = Instant::now();
+    let tx = lib.db.transaction()?;
+    call(&tx, json!({"action":"rebuild"}))?;
+    tx.commit()?;
+    assert_eq!(lib.page(q, 0, 80)?.total, 10000 - 10000 / 97);
+    println!(
+        "{n} {links} relationships, rebuild + verify {:?}, discovery passed",
+        start.elapsed()
+    );
     Ok(())
 }

@@ -71,7 +71,7 @@ jobs:
       - name: Verify import smoke and fixture isolation
         run: |
           grep -q 'NATIVE_SMOKE_PASSED.*import, duplicate, trash, restore.*four views' reports/native.log
-          if grep -r -E 'Solstice Arches|/tests/fixtures/|DAM_TEST_SOURCE|DAM_BROWSE_BENCH|DAM_ORGANIZE' dist; then
+          if grep -r -E 'Solstice Arches|/tests/fixtures/|DAM_TEST_SOURCE|DAM_BROWSE_BENCH|DAM_ORGANIZE|DAM_SEARCH_BENCH|DAM_MAPPED' dist; then
             exit 1
           fi
       - name: Exercise large organization workloads and check query plans
@@ -79,6 +79,13 @@ jobs:
         run: |
           cargo test --release --locked --target ${{ matrix.target }} --manifest-path src-tauri/Cargo.toml --bin digital-asset-manager organization_benchmark -- --ignored --nocapture 2>&1 | tee reports/organization-benchmark.log
           grep -q '500000 100 drops + 200 switches' reports/organization-benchmark.log
+      - name: Verify large discovery workloads and indexes
+        if: runner.os == 'Linux'
+        run: |
+          for n in 100000 500000; do
+            DAM_SEARCH_FIXTURE=1 DAM_ORG_FIXTURE=1 cargo run --release --locked --target ${{ matrix.target }} --manifest-path src-tauri/Cargo.toml --example fixtures -- "$RUNNER_TEMP/Search-$n" "$n" metadata 2>&1 | tee "reports/search-$n.log"
+            grep -q 'discovery passed' "reports/search-$n.log"
+          done
       - name: Measure the import engine on manual Linux runs
         if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
         run: |

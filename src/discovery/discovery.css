@@ -1,0 +1,304 @@
+.app .search {
+  position: relative;
+  width: clamp(180px, 31vw, 480px);
+}
+.suggestions {
+  position: absolute;
+  z-index: 15;
+  right: 0;
+  top: calc(100% + 7px);
+  width: max(100%, 330px);
+  max-width: 70vw;
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow:
+    0 12px 32px #0002,
+    0 1px 4px #0001;
+  border: 1px solid var(--border);
+  padding: 5px;
+  color: var(--text);
+}
+.suggestions [role="listbox"] {
+  display: block;
+  max-height: min(49vh, 344px);
+  overflow: auto;
+}
+.suggest,
+.finder-head,
+.finder-foot,
+.saved > div,
+.discovery-bar,
+.chips,
+.definition,
+.branch-header,
+.condition,
+.results-preview,
+.editor-foot,
+.finder-settings label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.suggest button[role="option"] {
+  flex: 1;
+  min-width: 0;
+  gap: 9px;
+  justify-content: flex-start;
+  padding: 0 9px;
+  height: 32px;
+}
+.suggest [aria-selected="true"],
+.definition [aria-pressed="true"],
+.condition .negate[aria-pressed="true"],
+.discovery-bar [aria-pressed="true"] {
+  background: var(--highlight);
+  color: var(--accent);
+}
+.suggest small,
+.finder-head,
+.finder-foot,
+.saved b,
+.results-preview,
+.finder-settings p {
+  font-size: 12px;
+  color: var(--muted);
+}
+.suggest small {
+  margin-left: auto;
+}
+.suggest span,
+.chips span,
+.results-preview span,
+.saved b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.finder-head,
+.finder-foot {
+  justify-content: space-between;
+  padding: 4px 9px;
+}
+.finder-head {
+  font-weight: 600;
+}
+.finder-foot {
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+  padding-top: 7px;
+}
+.finder-foot button,
+.finder-settings button {
+  color: var(--accent);
+  padding: 3px;
+}
+nav section.saved {
+  margin-top: 9px;
+}
+.saved > div {
+  gap: 1px;
+  flex-wrap: wrap;
+}
+.saved button:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.saved button:last-child:not(:first-child),
+.saved button[aria-label^="Previous"] {
+  flex: none;
+  width: 24px;
+  height: 25px;
+  padding: 0;
+  justify-content: center;
+}
+.saved button svg,
+.suggestions svg,
+.rule-editor button svg,
+.discovery-bar svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.saved b {
+  flex-basis: 100%;
+  margin: 6px 9px 1px;
+  font-weight: 500;
+}
+.saved-item > button:last-of-type {
+  opacity: 0.55;
+}
+.saved-item:hover > button:last-of-type,
+.saved button:focus-visible {
+  opacity: 1;
+}
+.saved input,
+.rule-editor input,
+.rule-editor select,
+.finder-settings select {
+  height: 33px;
+  padding: 0 9px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  min-width: 0;
+}
+.saved input {
+  width: 100%;
+  margin: 4px 0;
+}
+.discovery-bar {
+  padding: 5px 18px;
+  flex: none;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--rail);
+  white-space: nowrap;
+}
+.discovery-bar button {
+  height: 26px;
+  flex: none;
+  padding: 0 7px;
+  gap: 6px;
+}
+.discovery-bar strong {
+  font-weight: 600;
+  margin-right: 5px;
+}
+.chips {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.chips button {
+  background: var(--highlight);
+  color: var(--accent);
+}
+.chips span {
+  max-width: 220px;
+}
+.tile mark,
+.stage mark {
+  border-radius: 3px;
+  background: light-dark(#fce4a8, #775528);
+  color: var(--ink);
+}
+.rule-editor {
+  padding: 18px 20px 16px;
+  width: min(820px, 93vw);
+}
+.definition {
+  gap: 4px;
+  margin-bottom: 16px;
+}
+.definition input {
+  flex: 1;
+  margin-right: 5px;
+}
+.definition input[type="color"] {
+  flex: 0 0 32px;
+  margin: 0;
+  padding: 3px;
+}
+.definition button,
+.condition > button:not(.negate),
+.editor-foot button[aria-label] {
+  padding: 5px;
+  gap: 6px;
+}
+.branch {
+  padding: 10px 12px 12px;
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: auto;
+}
+.branch-header {
+  color: var(--muted);
+  font-size: 12px;
+  min-width: 400px;
+}
+.branch-header button {
+  color: var(--accent);
+  padding: 5px;
+  gap: 4px;
+}
+.branch-header select {
+  font-weight: 600;
+  height: 27px;
+  color: var(--accent);
+}
+.condition {
+  margin-top: 10px;
+  min-width: 538px;
+}
+.condition select:first-of-type {
+  width: 23%;
+}
+.condition select:nth-of-type(2) {
+  width: 19%;
+}
+.condition input,
+.condition select:nth-of-type(3) {
+  flex: 1;
+  min-width: 60px;
+}
+.condition .negate {
+  width: 60px;
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  height: 30px;
+}
+.condition.sub {
+  flex-wrap: wrap;
+  border-left: 2px solid var(--border);
+  padding-left: 10px;
+}
+.sub > .branch {
+  flex: 0 0 100%;
+  background: var(--soft);
+}
+.results-preview {
+  height: 52px;
+  gap: 14px;
+}
+.results-preview strong {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.editor-foot {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  gap: 10px;
+}
+.editor-foot button:not([aria-label]) {
+  padding: 7px 13px;
+}
+.finder-settings {
+  padding: 20px;
+  display: grid;
+  width: min(420px, 90vw);
+  gap: 14px;
+}
+.finder-settings label {
+  justify-content: space-between;
+}
+.finder-settings hr {
+  border-color: var(--line);
+}
+.finder-settings div {
+  display: flex;
+  justify-content: space-between;
+}
+.rule-editor .missing {
+  color: light-dark(#ad3b2d, #fe9585);
+}
+.rule-editor :focus-visible,
+.suggestions :focus-visible,
+.saved :focus-visible,
+.discovery-bar :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

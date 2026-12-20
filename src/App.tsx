@@ -1,3 +1,7 @@
+import { Discovery, useSearch } from "./discovery/store";
+import { Editor } from "./discovery/Editor";
+import { Chips } from "./discovery/Search";
+import "./discovery/discovery.css";
 import { Imports } from "./import/Imports";
 import { SelectionBar } from "./assets/SelectionBar";
 import "./import/import.css";
@@ -37,7 +41,6 @@ import { Grid } from "./assets/Grid";
 import { Inspector } from "./assets/Inspector";
 import {
   count,
-  defaultQuery,
   sections,
   type Library,
   type Query,
@@ -111,13 +114,12 @@ export function App() {
   const switching = useRef(false);
   const [error, fail] = useState("");
   const [dialog, setDialog] = useState("");
-  const [history, move] = useState({ list: ["all"], index: 0 });
-  const scope = history.list[history.index];
-  const [options, setOptions] = useState(defaultQuery);
-  const [text, type] = useState("");
   const search = useRef<HTMLInputElement>(null);
-  const [total, setTotal] = useState(0);
+
   const picks = useMemo(() => new Picks(), [lib?.session]);
+  const finder = useSearch(lib, picks.clear, fail);
+  const { options, history, filter, go } = finder;
+  const { scope } = options;
   const change: Change = useCallback(
     (patch) => {
       if (
@@ -126,9 +128,11 @@ export function App() {
         (patch.group !== undefined && patch.group !== prefs.group)
       )
         picks.clear();
+      if (options.text && options.relevance && (patch.order || patch.direction))
+        filter({ relevance: false });
       save(patch);
     },
-    [picks, prefs.order, prefs.direction, prefs.group, save],
+    [picks, prefs.order, prefs.direction, prefs.group, save, options],
   );
   const [version, changed] = useState<Record<string, number>>({ all: 0 });
   function invalidateOrganization(section?: string, summary = true) {
@@ -151,12 +155,22 @@ export function App() {
   const query = useMemo(
     () => ({
       ...options,
+      fuzzy: finder.prefs.fuzzy,
+      mapped: finder.mapped,
       scope,
       order: prefs.order,
       direction: prefs.direction,
       group: prefs.group,
     }),
-    [options, scope, prefs.order, prefs.direction, prefs.group],
+    [
+      options,
+      finder.prefs.fuzzy,
+      finder.mapped,
+      scope,
+      prefs.order,
+      prefs.direction,
+      prefs.group,
+    ],
   );
   const pages = useMemo(() => new Pages(session, query), [session, query]);
   const currentPages = useRef(pages);
@@ -166,27 +180,6 @@ export function App() {
     [session, prefs.workers, prefs.disk, prefs.memory, epoch],
   );
   useEffect(() => () => cache.dispose(), [cache]);
-  const filter = useCallback(
-    (patch: Partial<Query>) => {
-      picks.clear();
-      setOptions((prev) => ({ ...prev, ...patch }));
-    },
-    [picks],
-  );
-  useEffect(() => {
-    if (options.text === text.trim()) return;
-    const delay = setTimeout(() => filter({ text: text.trim() }), 60);
-    return () => clearTimeout(delay);
-  }, [text, options.text, filter]);
-  function go(next: string, index?: number) {
-    const list =
-      index === undefined
-        ? [...history.list.slice(0, history.index + 1), next].slice(-80)
-        : history.list;
-    move({ list, index: index ?? list.length - 1 });
-    type("");
-    filter({ format: "", text: "" });
-  }
   async function action(a: Action, name?: string) {
     if (switching.current || !isTauri()) return;
     if (a === "create" && !name) {
@@ -204,11 +197,9 @@ export function App() {
       });
       if (result || a === "close") {
         setLib(result);
-        setTotal(result?.counts.all || 0);
+
         picks.clear();
-        move({ list: ["all"], index: 0 });
-        type("");
-        setOptions(defaultQuery);
+        finder.reset();
       }
     } catch (err) {
       fail(String(err));
@@ -269,6 +260,7 @@ export function App() {
       const stable =
         q.scope === "all" &&
         !q.text &&
+        !q.rules &&
         !["favorite", "stars"].includes(q.order);
       const direct = (request.ids as number[] | undefined)?.[0];
       const simple =
@@ -373,6 +365,17 @@ export function App() {
         document.querySelector(".popup,.context")
       )
         return;
+      if (lib && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          search.current?.blur();
+          finder.open("filters");
+        } else {
+          search.current?.focus();
+          search.current?.select();
+        }
+        return;
+      }
       const { key, min, max } = sizing(prefs);
       if (
         !(e.target as HTMLElement)?.closest?.(
@@ -445,9 +448,10 @@ export function App() {
           break;
         case "escape":
           if (document.activeElement === search.current) {
-            type("");
+            finder.execute("");
             search.current?.blur();
-          } else picks.clear();
+          } else if (picks.read().count) picks.clear();
+          else if (options.text || options.rules || options.format) go(scope);
           break;
         default:
           return;
@@ -478,219 +482,226 @@ export function App() {
           : null
       }
     >
-      {lib && (
-        <Gestures
-          key={session}
-          viewed={(n) =>
-            setLib((old) =>
-              old?.session === session && old.counts.viewed !== n
-                ? { ...old, counts: { ...old.counts, viewed: n } }
-                : old,
-            )
+      <Discovery.Provider value={finder}>
+        {lib && (
+          <Gestures
+            key={session}
+            viewed={(n) =>
+              setLib((old) =>
+                old?.session === session && old.counts.viewed !== n
+                  ? { ...old, counts: { ...old.counts, viewed: n } }
+                  : old,
+              )
+            }
+          />
+        )}
+        {progress !== undefined && (
+          <div className="org-progress" role="status">
+            Updating library… {progress}%{" "}
+            <button onClick={() => invoke("cancel_edit", { session })}>
+              Cancel
+            </button>
+          </div>
+        )}
+        <div
+          className="app"
+          style={
+            {
+              ...Object.fromEntries(
+                (lib?.labels || []).map(([id, , c]) => ["--label-" + id, c]),
+              ),
+              "--left": prefs.left + "px",
+              "--right": prefs.right + "px",
+            } as React.CSSProperties
           }
-        />
-      )}
-      {progress !== undefined && (
-        <div className="org-progress" role="status">
-          Updating library… {progress}%{" "}
-          <button onClick={() => invoke("cancel_edit", { session })}>
-            Cancel
-          </button>
-        </div>
-      )}
-      <div
-        className="app"
-        style={
-          {
-            ...Object.fromEntries(
-              (lib?.labels || []).map(([id, , c]) => ["--label-" + id, c]),
-            ),
-            "--left": prefs.left + "px",
-            "--right": prefs.right + "px",
-          } as React.CSSProperties
-        }
-      >
-        <div className="workspace">
-          {prefs.sidebar && (
-            <aside className="sidebar">
-              <Sidebar
+        >
+          <div className="workspace">
+            {prefs.sidebar && (
+              <aside className="sidebar">
+                <Sidebar
+                  lib={lib}
+                  scope={scope}
+                  go={go}
+                  settings={setDialog}
+                  toggle={() => change({ sidebar: false })}
+                  action={action}
+                />
+                <Handle side="left" prefs={prefs} change={change} />
+              </aside>
+            )}
+            <main>
+              <Toolbar
+                onImport={() => setDialog("import")}
+                title={finder.active?.name || title}
                 lib={lib}
-                scope={scope}
-                go={go}
+                query={query}
+                filter={filter}
+                search={search}
+                back={
+                  history.index ? () => go("", history.index - 1) : undefined
+                }
+                forward={
+                  history.index < history.list.length - 1
+                    ? () => go("", history.index + 1)
+                    : undefined
+                }
+                prefs={prefs}
+                change={change}
                 settings={setDialog}
-                toggle={() => change({ sidebar: false })}
                 action={action}
               />
-              <Handle side="left" prefs={prefs} change={change} />
-            </aside>
-          )}
-          <main>
-            <Toolbar
-              onImport={() => setDialog("import")}
-              title={title}
-              lib={lib}
-              query={query}
-              filter={filter}
-              search={search}
-              text={text}
-              type={type}
-              back={history.index ? () => go("", history.index - 1) : undefined}
-              forward={
-                history.index < history.list.length - 1
-                  ? () => go("", history.index + 1)
-                  : undefined
-              }
-              prefs={prefs}
-              change={change}
-              settings={setDialog}
-              action={action}
-            />
-            {lib && <Breadcrumbs />}
-            {error && (
-              <div role="alert">
-                {error}
-                <Icon label="Dismiss error" icon={X} onClick={() => fail("")} />
-              </div>
-            )}
-            <div className="content">
-              {busy ? (
-                <div className="empty">
-                  <LoaderCircle />
-                  Opening library…
-                </div>
-              ) : lib ? (
-                <Grid
-                  liveTotal={lib.counts.all}
-                  picks={picks}
-                  prefs={prefs}
-                  change={change}
-                  act={manage}
-                  update={update}
-                  directImport={setDialog}
-                  onImport={() => setDialog("import")}
-                  key={JSON.stringify([session, query])}
-                  pages={pages}
-                  cache={cache}
-                  total={total}
-                  setTotal={setTotal}
-                  revision={revision}
-                />
-              ) : (
-                <div className="empty welcome">
-                  <div className="illustration">
-                    <Images size={38} />
-                  </div>
-                  <h2>Welcome to Asset Manager</h2>
-                  <p>
-                    {isTauri()
-                      ? "Create a local library or open an existing one."
-                      : "Open the desktop app to manage local libraries."}
-                  </p>
-                  <div>
-                    <Button
-                      disabled={!isTauri()}
-                      onClick={() => action("create")}
-                    >
-                      <FolderPlus />
-                      New library
-                    </Button>
-                    <button
-                      className="secondary"
-                      disabled={!isTauri()}
-                      onClick={() => action("open")}
-                    >
-                      <FolderOpen />
-                      Open library
-                    </button>
-                  </div>
+              {lib && <Breadcrumbs />}
+              {lib && <Chips pages={pages} />}
+              {error && (
+                <div role="alert">
+                  {error}
+                  <Icon
+                    label="Dismiss error"
+                    icon={X}
+                    onClick={() => fail("")}
+                  />
                 </div>
               )}
-              {lib && prefs.inspector && (
-                <aside className="inspector">
-                  <Handle side="right" prefs={prefs} change={change} />
-                  <Details
+              <div className="content">
+                {busy ? (
+                  <div className="empty">
+                    <LoaderCircle />
+                    Opening library…
+                  </div>
+                ) : lib ? (
+                  <Grid
+                    restore={finder.scroll}
+                    liveTotal={lib.counts.all}
                     picks={picks}
-                    key={session}
-                    session={session}
-                    cache={cache}
-                    close={() => change({ inspector: false })}
+                    prefs={prefs}
+                    change={change}
+                    act={manage}
                     update={update}
+                    directImport={setDialog}
+                    onImport={() => setDialog("import")}
+                    key={JSON.stringify([session, query])}
+                    pages={pages}
+                    cache={cache}
                     revision={revision}
                   />
-                </aside>
-              )}
-            </div>
-          </main>
-        </div>
-        {lib && (
-          <>
-            <Actions
-              key={session + ":" + scope}
-              picks={picks}
-              trash={scope === "trash"}
-              trashCount={lib.counts.trash}
-              act={manage}
-            />
-            <Imports
-              key={session}
-              session={session}
-              workers={prefs.workers}
-              open={dialog === "import"}
-              direct={
-                ["files", "folders"].includes(dialog) ? dialog : undefined
-              }
-              close={() => setDialog("")}
-              update={(result, destinationKind) => {
-                if (pages.pinned !== undefined) {
-                  setLib((old) =>
-                    old?.session === result.session ? result : old,
-                  );
-                  if (destinationKind)
-                    invalidateOrganization(destinationKind, false);
-                } else {
-                  picks.clear();
-                  apply(result);
+                ) : (
+                  <div className="empty welcome">
+                    <div className="illustration">
+                      <Images size={38} />
+                    </div>
+                    <h2>Welcome to Asset Manager</h2>
+                    <p>
+                      {isTauri()
+                        ? "Create a local library or open an existing one."
+                        : "Open the desktop app to manage local libraries."}
+                    </p>
+                    <div>
+                      <Button
+                        disabled={!isTauri()}
+                        onClick={() => action("create")}
+                      >
+                        <FolderPlus />
+                        New library
+                      </Button>
+                      <button
+                        className="secondary"
+                        disabled={!isTauri()}
+                        onClick={() => action("open")}
+                      >
+                        <FolderOpen />
+                        Open library
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {lib && prefs.inspector && (
+                  <aside className="inspector">
+                    <Handle side="right" prefs={prefs} change={change} />
+                    <Details
+                      picks={picks}
+                      key={session}
+                      session={session}
+                      cache={cache}
+                      close={() => change({ inspector: false })}
+                      update={update}
+                      revision={revision}
+                    />
+                  </aside>
+                )}
+              </div>
+            </main>
+          </div>
+          {lib && (
+            <>
+              <Actions
+                key={session + ":" + scope}
+                picks={picks}
+                trash={scope === "trash"}
+                trashCount={lib.counts.trash}
+                act={manage}
+              />
+              <Imports
+                key={session}
+                session={session}
+                workers={prefs.workers}
+                open={dialog === "import"}
+                direct={
+                  ["files", "folders"].includes(dialog) ? dialog : undefined
                 }
-              }}
-              locate={(id) => go("asset:" + id)}
-              fail={fail}
+                close={() => setDialog("")}
+                update={(result, destinationKind) => {
+                  if (pages.pinned !== undefined) {
+                    setLib((old) =>
+                      old?.session === result.session ? result : old,
+                    );
+                    if (destinationKind)
+                      invalidateOrganization(destinationKind, false);
+                  } else {
+                    picks.clear();
+                    apply(result);
+                  }
+                }}
+                locate={(id) => go("asset:" + id)}
+                fail={fail}
+              />
+            </>
+          )}
+          <footer>
+            <span>
+              <Database />
+              {count(lib?.counts.all)} assets
+            </span>
+            <Count picks={picks} />
+            <span className="path" title={lib?.path}>
+              {lib?.path || "No library open"}
+            </span>
+            <div className="spacer" />
+            <Activity cache={cache} />
+            <span>{prefs[sizing(prefs).key]} px</span>
+          </footer>
+          {dialog === "tagManager" && lib ? (
+            <TagManager close={() => setDialog("")} />
+          ) : dialog === "create" ? (
+            <Create
+              create={(name) => action("create", name)}
+              close={() => setDialog("")}
             />
-          </>
-        )}
-        <footer>
-          <span>
-            <Database />
-            {count(lib?.counts.all)} assets
-          </span>
-          <Count picks={picks} />
-          <span className="path" title={lib?.path}>
-            {lib?.path || "No library open"}
-          </span>
-          <div className="spacer" />
-          <Activity cache={cache} />
-          <span>{prefs[sizing(prefs).key]} px</span>
-        </footer>
-        {dialog === "tagManager" && lib ? (
-          <TagManager close={() => setDialog("")} />
-        ) : dialog === "create" ? (
-          <Create
-            create={(name) => action("create", name)}
-            close={() => setDialog("")}
-          />
-        ) : (
-          dialog &&
-          !["import", "files", "folders"].includes(dialog) && (
-            <Settings
-              tab={dialog}
-              setTab={setDialog}
-              prefs={prefs}
-              change={change}
-              lib={lib}
-              resetCache={() => reset((n) => n + 1)}
-            />
-          )
-        )}
-      </div>
+          ) : (
+            dialog &&
+            !["import", "files", "folders"].includes(dialog) && (
+              <Settings
+                tab={dialog}
+                setTab={setDialog}
+                prefs={prefs}
+                change={change}
+                lib={lib}
+                resetCache={() => reset((n) => n + 1)}
+              />
+            )
+          )}
+        </div>
+        {lib && finder.screen && <Editor />}
+      </Discovery.Provider>
     </OrganizationContext.Provider>
   );
 }
