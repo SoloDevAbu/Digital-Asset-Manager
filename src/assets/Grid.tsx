@@ -1,5 +1,7 @@
 import { highlightTerms } from "../discovery/model";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -30,6 +32,7 @@ import { Context, type Target } from "./Context";
 import { Flow, type Cell } from "./layout";
 export { layout } from "./layout";
 
+const Quick = lazy(() => import("../preview/Quick"));
 interface Props extends Options {
   liveTotal: number;
   pages: Pages;
@@ -96,10 +99,12 @@ export function Grid({
       latest.current.update(asset.id, { favorite: !asset.favorite }),
     [],
   );
-  const open = useCallback(
-    () => latest.current.change({ mode: "Gallery" }),
-    [],
-  );
+  const [preview, show] = useState<number[]>();
+  const open = useCallback((index: number) => show([index]), []);
+  function compare() {
+    if (pick.count === 2)
+      show(pick.spans.flatMap(([a, b]) => (b - a === 2 ? [a, a + 1] : [a])));
+  }
   const choose = useCallback(
     (s: Selection, e: MouseEvent) => {
       ref.current?.focus({ preventScroll: true });
@@ -391,6 +396,20 @@ export function Grid({
         }
         return;
       }
+      if (
+        !e.shiftKey &&
+        (e.key === " " || e.key.toLowerCase() === "c") &&
+        !(e.target as Element).closest?.("button:not(.tile)")
+      ) {
+        if (e.key === " " && (pick.focus || strip)) {
+          e.preventDefault();
+          if (!e.repeat) open(pick.focus?.index ?? current);
+        } else if (e.key.toLowerCase() === "c" && pick.count === 2) {
+          e.preventDefault();
+          compare();
+        }
+        return;
+      }
       const cols = flow.columns;
       const step = Math.max(1, Math.floor(flow.viewport / flow.step)) * cols;
       const from = target?.index ?? pick.focus?.index ?? (strip ? current : -1);
@@ -565,7 +584,9 @@ export function Grid({
     menu({ x: e.clientX, y: e.clientY, asset: item });
   }
   function command(action: string) {
-    if (action === "gallery") open();
+    if (action === "gallery") change({ mode: "Gallery" });
+    else if (action === "preview" && pick.focus) open(pick.focus.index);
+    else if (action === "compare") compare();
     else if (action === "info") change({ inspector: true });
     else if (action === "delete")
       document
@@ -604,7 +625,13 @@ export function Grid({
       }
     >
       {strip && ready && total > 0 && (
-        <div className="stage-wrap" onContextMenu={(e) => popup(e, large)}>
+        <div
+          onDoubleClick={(e) => {
+            if ((e.target as Element).closest(".stage-picture")) open(current);
+          }}
+          className="stage-wrap"
+          onContextMenu={(e) => popup(e, large)}
+        >
           <Stage
             highlight={highlight}
             asset={large}
@@ -779,6 +806,17 @@ export function Grid({
         )}
       </div>
       <div className="marquee" ref={marquee} />
+      {preview && (
+        <Suspense fallback={null}>
+          <Quick
+            initial={preview}
+            close={() => {
+              show(undefined);
+              ref.current?.focus({ preventScroll: true });
+            }}
+          />
+        </Suspense>
+      )}
       {context && (
         <Context
           prefs={p}

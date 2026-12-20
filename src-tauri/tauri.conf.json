@@ -20,8 +20,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; img-src 'self' blob: data:",
-      "devCsp": "default-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:3000; img-src 'self' blob: data:",
+      "csp": "default-src 'self'; connect-src 'self' dam: http://dam.localhost ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; img-src 'self' blob: data:; media-src 'self' http://127.0.0.1:* dam: http://dam.localhost; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; font-src 'self' blob: data:",
+      "devCsp": "default-src 'self' 'unsafe-inline'; connect-src 'self' dam: http://dam.localhost ipc: http://ipc.localhost ws://127.0.0.1:3000; img-src 'self' blob: data:; media-src 'self' http://127.0.0.1:* dam: http://dam.localhost; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; font-src 'self' blob: data:",
       "capabilities": [
         {
           "identifier": "local-drop",
@@ -30,7 +30,8 @@
           ],
           "permissions": [
             "core:event:allow-listen",
-            "core:event:allow-unlisten"
+            "core:event:allow-unlisten",
+            "core:window:allow-set-fullscreen"
           ]
         }
       ]
@@ -51,7 +52,8 @@
       }
     },
     "resources": [
-      "IMPORT-NOTICES.txt"
+      "IMPORT-NOTICES.txt",
+      "PREVIEW-NOTICES.txt"
     ]
   }
 }

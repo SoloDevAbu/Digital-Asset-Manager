@@ -459,6 +459,21 @@
     while (!find(".tile[aria-selected=true]")) await frame();
     const selection = performance.now() - start;
     await wait(".details dl");
+    if (window.runPreviewCheck) {
+      await window.runPreviewCheck({
+        mark,
+        frame,
+        sleep,
+        wait,
+        find,
+        results,
+        key,
+        importFiles,
+        send,
+        ready,
+      });
+      return;
+    }
     if (window.__capture) {
       await capture();
       return;

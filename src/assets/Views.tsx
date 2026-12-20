@@ -147,7 +147,7 @@ type ItemProps = {
   priority: number;
   p: Preferences;
   favorite: (a: Asset) => void;
-  open: () => void;
+  open: (index: number) => void;
 };
 export const Tile = memo(function Tile({
   item: a,
@@ -207,7 +207,7 @@ export const Tile = memo(function Tile({
       className="tile"
       tabIndex={-1}
       onClick={(e) => choose({ asset: a, index }, e)}
-      onDoubleClick={open}
+      onDoubleClick={() => open(index)}
       data-index={index}
       data-trashed={!!a.trashed}
       data-managed={a.preview != null && a.preview < 0 ? "true" : undefined}

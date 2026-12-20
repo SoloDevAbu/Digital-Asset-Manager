@@ -6,3 +6,4 @@ reports/
 test-results/
 playwright-report/
 .DS_Store
+public/pdf/

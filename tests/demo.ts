@@ -466,6 +466,13 @@ export function preview({
       }
       return { total: length, items, groups, revision: 1 };
     }
+    if (cmd === "preview_open")
+      return {
+        token: "",
+        stamp: "demo",
+        url: "/tests/fixtures/" + (id % 16) + ".jpg",
+        mime: "image/jpeg",
+      };
     if (cmd === "thumbnail") {
       if (!photos)
         return (await fetch("/tests/fixtures/" + key + ".jpg")).arrayBuffer();
