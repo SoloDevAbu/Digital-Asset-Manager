@@ -124,7 +124,9 @@ pub(super) fn replay(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .context("No change to replay")?;
-    if matches!(kind.as_str(), "folders" | "collections") {
+    if let Some(key) = kind.strip_prefix("property:") {
+        metadata::apply(db, id, key, undo, n, check)?;
+    } else if matches!(kind.as_str(), "folders" | "collections") {
         nodes::replay(db, id, &kind, undo)?;
     } else {
         apply(db, id, &kind, undo, n, check)?;

@@ -1,6 +1,7 @@
 //! All organization edits are catalog-only. Resolve the original selection
 //! before releasing the reader and recheck its revision inside the writer.
 mod edits;
+mod metadata;
 mod nodes;
 mod read;
 #[cfg(test)]
@@ -21,6 +22,7 @@ use tauri::ipc::Channel;
 #[serde(default)]
 pub struct Request {
     pub action: String,
+    pub data: Value,
     pub kind: String,
     pub id: i64,
     pub value: i64,
@@ -67,12 +69,18 @@ pub async fn org_read(
         BROWSE_READS.fetch_add(1, SeqCst);
     }
     job(&state, move |s| {
-        if request.action == "summary" && request.selection.is_some() {
+        if matches!(request.action.as_str(), "summary" | "properties")
+            && request.selection.is_some()
+        {
             let (db, ids, rev) = s.with(session, |lib| {
                 let (ids, rev) = request.resolve(lib)?;
                 Ok((library::writer(&lib.root)?, ids, rev))
             })?;
-            let result = read::summary(&db, &ids)?;
+            let result = if request.action == "properties" {
+                metadata::read(&db, &ids)?
+            } else {
+                read::summary(&db, &ids)?
+            };
             ensure!(
                 rev == Some(db.query_row("SELECT revision FROM sequence", [], |r| r.get(0))?),
                 "Selection changed"
@@ -80,6 +88,7 @@ pub async fn org_read(
             return Ok(result);
         }
         s.with(session, |lib| match request.action.as_str() {
+            "properties" => metadata::read(&lib.db, &request.ids),
             "browse" => read::browse(&lib.db, &request),
             "trail" => read::trail(&lib.db, &request),
             "summary" => {
@@ -192,6 +201,8 @@ pub(super) fn write(
     check(0)?;
     tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS affected(id INTEGER PRIMARY KEY);")?;
     match r.action.as_str() {
+        "property" => metadata::change(&tx, r, ids, &mut check)?,
+        "field" => metadata::definition(&tx, r)?,
         "assign" => edits::assign(&tx, r, ids, &mut check)?,
         "undo" | "redo" => edits::replay(&tx, r.action == "undo", &mut check)?,
         _ => nodes::change(&tx, r)?,

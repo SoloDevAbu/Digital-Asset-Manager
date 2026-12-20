@@ -499,3 +499,95 @@ fn smart_folder_follows_live_edits_merges_and_trash() -> Result<()> {
     assert_eq!(ids(&mut lib, "all")?, [1, 2, 3, 4, 5]);
     Ok(())
 }
+
+#[test]
+fn metadata_history_search_and_validation() -> Result<()> {
+    let (dir, mut lib) = fixture(3)?;
+    let set = |name: &str, v: &str| json!({"action":"property","name":name,"description":v});
+    let lookup = |db: &Connection, v: &str| {
+        db.query_row(
+            "SELECT count(*) FROM search WHERE search MATCH ?",
+            [v],
+            |r| r.get::<_, usize>(0),
+        )
+    };
+    apply(&mut lib, set("name", "Glow"), &[1])?;
+    assert_eq!(lookup(&lib.db, "Glow")?, 1);
+    assert_eq!(
+        metadata::read(&lib.db, &[1])?["values"]["original"],
+        "Clip 1"
+    );
+    apply(&mut lib, set("description", "Luminous"), &[1])?;
+    apply(&mut lib, set("author", "Eileen"), &[1, 2])?;
+    assert_eq!(lookup(&lib.db, "Eileen")?, 2);
+    let pair = metadata::read(&lib.db, &[1, 2])?;
+    assert_eq!(pair["values"]["author"], "Eileen");
+    assert!(pair["values"]["description"].is_null());
+    apply(&mut lib, json!({"action":"undo"}), &[])?;
+    assert_eq!(lookup(&lib.db, "Eileen")?, 0);
+    apply(&mut lib, json!({"action":"redo"}), &[])?;
+    assert_eq!(lookup(&lib.db, "Eileen")?, 2);
+    assert!(apply(&mut lib, set("source", "javascript:evil"), &[1]).is_err());
+    let mut note = set("notes", "Seascape");
+    note["data"] = json!({"mark":{"type":"rectangle","x":0.5,"y":0.5,"w":0.8,"h":0.2}});
+    assert!(apply(&mut lib, note.clone(), &[1]).is_err());
+    note["data"]["mark"]["w"] = json!(0.2);
+    apply(&mut lib, note, &[1])?;
+    assert_eq!(lookup(&lib.db, "Seascape")?, 1);
+    let mut f = json!({"action":"field","name":"Status","data":{"kind":"single","hidden":false,"options":["Draft","Final"]}});
+    apply(&mut lib, f.clone(), &[])?;
+    assert!(apply(&mut lib, set("c1", "Bogus"), &[1]).is_err());
+    apply(&mut lib, set("c1", "Draft"), &[1, 2])?;
+    f["name"] = json!("Stage");
+    f["id"] = json!(1);
+    apply(&mut lib, f.clone(), &[])?;
+    f["data"]["options"] = json!(["Final"]);
+    assert!(apply(&mut lib, f, &[]).is_err());
+    drop(lib);
+    let mut lib = library::open(&dir.path().join("Studio"))?;
+    assert_eq!(lookup(&lib.db, "Draft")?, 2);
+    let page = lib.page(
+        Query {
+            scope: "all".into(),
+            order: "added".into(),
+            text: "author:Eileen".into(),
+            rules: Some(serde_json::from_value(
+                json!({"field":"custom","id":1,"value":"Draft"}),
+            )?),
+            ..Default::default()
+        },
+        0,
+        80,
+    )?;
+    assert_eq!(page.items.len(), 2);
+    apply(
+        &mut lib,
+        json!({"action":"field","remove":true,"data":"delete","id":1}),
+        &[],
+    )?;
+    assert_eq!(lookup(&lib.db, "Draft")?, 0);
+    assert_eq!(lookup(&lib.db, "Luminous")?, 1);
+    assert!(!lib.db.prepare("PRAGMA foreign_key_check")?.exists([])?);
+    Ok(())
+}
+
+#[test]
+fn metadata_large_atomic_selection() -> Result<()> {
+    let (_dir, mut lib) = fixture(4097)?;
+    let ids: Vec<i64> = (1..=4097).collect();
+    let patch = json!({"action":"property","name":"license","description":"Editorial"});
+    assert!(write(&mut lib.db, &req(patch.clone()), &ids, None, |n| {
+        ensure!(n < 50, "cancel");
+        Ok(())
+    })
+    .is_err());
+    assert!(!lib.db.prepare("SELECT 1 FROM properties")?.exists([])?);
+    apply(&mut lib, patch, &ids)?;
+    assert_eq!(
+        metadata::read(&lib.db, &ids)?["values"]["license"],
+        "Editorial"
+    );
+    apply(&mut lib, json!({"action":"undo"}), &[])?;
+    assert!(!lib.db.prepare("SELECT 1 FROM properties")?.exists([])?);
+    Ok(())
+}
