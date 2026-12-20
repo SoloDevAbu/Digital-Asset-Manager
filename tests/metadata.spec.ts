@@ -88,5 +88,40 @@ test("custom fields, mixed selections and rapid switching", async ({
   await expect(button("Edit Project stage")).not.toContainText("Approved");
   await side.getByText("Source and licensing", { exact: true }).click();
   await page.locator('[data-index="0"]').click();
-  await expect(button("Edit Source URL")).not.toBeVisible();
+  await expect(button("Edit Source URL")).toBeVisible();
+});
+
+test("warm selections reuse the current revision and edits invalidate it", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__,
+      invoke = api.invoke;
+    api.details = 0;
+    api.invoke = (cmd: string, args: any) => {
+      if (cmd === "detail") api.details++;
+      return invoke(cmd, args);
+    };
+  });
+  const tile = (n: number) => page.locator('[data-index="' + n + '"]');
+  const description = page.getByRole("button", {
+    name: "Edit Description",
+    exact: true,
+  });
+  const reads = () =>
+    page.evaluate(() => (window as any).__TAURI_INTERNALS__.details);
+  await expect(description).toContainText("Solstice");
+  for (const n of [1, 2, 1]) {
+    await tile(n).click();
+    await expect(description).toContainText(n === 1 ? "Pacific" : "Forma");
+  }
+  expect(await reads()).toBe(2);
+  await description.click();
+  await page.getByLabel("Description", { exact: true }).fill("Wave study");
+  await page
+    .locator(".property-edit")
+    .getByText("Save", { exact: true })
+    .click();
+  await expect(description).toContainText("Wave study");
+  expect(await reads()).toBeGreaterThan(2);
 });

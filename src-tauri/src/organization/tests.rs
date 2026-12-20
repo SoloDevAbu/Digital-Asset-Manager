@@ -544,7 +544,13 @@ fn metadata_history_search_and_validation() -> Result<()> {
     apply(&mut lib, set("description", "Luminous"), &[1])?;
     apply(&mut lib, set("author", "Eileen"), &[1, 2])?;
     assert_eq!(lookup(&lib.db, "Eileen")?, 2);
-    let pair = metadata::read(&lib.db, &[1, 2])?;
+    let pair = {
+        let tx = lib.db.transaction()?;
+        let data = properties(&tx, &[1, 2])?;
+        tx.commit()?;
+        data
+    };
+    assert_eq!(pair["membership"]["count"], 2);
     assert_eq!(pair["values"]["author"], "Eileen");
     assert!(pair["values"]["description"].is_null());
     apply(&mut lib, json!({"action":"undo"}), &[])?;

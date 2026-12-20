@@ -2,7 +2,6 @@
 //! before releasing the reader and recheck its revision inside the writer.
 mod edits;
 mod metadata;
-pub(crate) use metadata::read as properties;
 mod nodes;
 mod read;
 #[cfg(test)]
@@ -18,6 +17,13 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use tauri::ipc::Channel;
+
+// Resolve the selection only once. Membership and metadata must describe the same WAL snapshot.
+pub(crate) fn properties(db: &Connection, ids: &[i64]) -> Result<Value> {
+    let mut values = metadata::read(db, ids)?;
+    values["membership"] = read::membership(db, ids)?;
+    Ok(values)
+}
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -78,7 +84,10 @@ pub async fn org_read(
                 Ok((library::writer(&lib.root)?, ids, rev))
             })?;
             let result = if request.action == "properties" {
-                metadata::read(&db, &ids)?
+                let tx = db.unchecked_transaction()?;
+                let result = properties(&tx, &ids)?;
+                tx.commit()?;
+                result
             } else {
                 read::summary(&db, &ids)?
             };

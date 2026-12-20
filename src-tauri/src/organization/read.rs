@@ -132,6 +132,12 @@ pub(super) fn browse(db: &Connection, r: &Request) -> Result<Value> {
 pub(super) fn summary(db: &Connection, ids: &[i64]) -> Result<Value> {
     ensure!(!ids.is_empty(), "Select some assets first");
     let tx = db.unchecked_transaction()?;
+    let value = membership(&tx, ids)?;
+    tx.commit()?;
+    Ok(value)
+}
+
+pub(crate) fn membership(tx: &Connection, ids: &[i64]) -> Result<Value> {
     tx.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS chosen(id INTEGER PRIMARY KEY); DELETE FROM chosen;",
     )?;
@@ -158,10 +164,9 @@ pub(super) fn summary(db: &Connection, ids: &[i64]) -> Result<Value> {
         ("collection", "asset_collections", ""),
     ] {
         let sql=format!("SELECT json_object('id',t.id,'name',t.name,'n',n{extra}) FROM (SELECT m.{kind} AS key,count(*) AS n FROM chosen x CROSS JOIN {link} m ON m.asset=x.id GROUP BY m.{kind} ORDER BY n DESC,m.{kind} LIMIT 101) JOIN {kind}s t ON t.id=key ORDER BY n DESC,t.name");
-        result[kind] = json!(list(&tx, &sql, params![])?);
+        result[kind] = json!(list(tx, &sql, params![])?);
     }
     tx.execute("DELETE FROM chosen", [])?;
-    tx.commit()?;
     Ok(result)
 }
 

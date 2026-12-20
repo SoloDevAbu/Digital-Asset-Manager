@@ -21,6 +21,7 @@ export type Definition = {
   hidden: boolean;
 };
 export type Properties = {
+  membership?: import("../organization/Fields").Summary;
   fields: Definition[];
   values: Record<string, string | null>;
 };

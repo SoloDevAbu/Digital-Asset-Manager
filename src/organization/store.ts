@@ -56,7 +56,9 @@ export function selection({
 export function useRead<T>(request: Request | null, delay = 0) {
   const { lib, version, fail } = useOrg();
   const section =
-    request?.action === "summary" ? "summary" : String(request?.kind);
+    request?.action === "summary" || request?.action === "properties"
+      ? "summary"
+      : String(request?.kind);
   const revision = version[section] ?? version.all;
   const key = request ? JSON.stringify(request) : "";
   const [state, set] = useState<{ key: string; data: T }>();

@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Lru } from "../library/resources";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -45,6 +52,20 @@ import {
 import { useTechnical } from "./technical";
 import "./inspector.css";
 
+type Snapshot = [Detail, Properties];
+// Cache only immutable catalog responses, never extraction or image bytes.
+// Thumbs ownership ties the lifetime to the active library and cache reset.
+const snapshots = new WeakMap<Thumbs, Lru<string, Snapshot>>();
+function reports(cache: Thumbs) {
+  let entries = snapshots.get(cache);
+  if (!entries) {
+    entries = new Lru<string, Snapshot>(1 << 20, (v) =>
+      Math.max(65536, JSON.stringify(v).length * 2),
+    );
+    snapshots.set(cache, entries);
+  }
+  return entries;
+}
 function preference(title: string, initial = true) {
   return (
     (localStorage.getItem("inspector." + title) ?? String(initial)) === "true"
@@ -53,11 +74,13 @@ function preference(title: string, initial = true) {
 function Section({
   title,
   initial = true,
+  mounted = false,
   children,
   onToggle,
 }: {
   title: string;
   initial?: boolean;
+  mounted?: boolean;
   children: ReactNode;
   onToggle?: (open: boolean) => void;
 }) {
@@ -79,7 +102,7 @@ function Section({
         <ChevronDown size={14} />
         {title}
       </summary>
-      {children}
+      {(open || mounted) && children}
     </details>
   );
 }
@@ -111,12 +134,15 @@ function Panel({
   revision,
   manage,
 }: Props & { target: string }) {
-  const { edit, fail, picks, pages } = useOrg();
+  const { edit, fail, picks, pages, lib } = useOrg();
   const selected = !!asset || multiple;
   const single = multiple ? undefined : asset;
   const draft = useDraft();
   const editing = draft?.target === target;
-  const [response, set] = useState<[Detail, Properties]>();
+  const version = [session, lib.revision, revision, single?.id].join("/");
+  const [response, set] = useState<Snapshot | undefined>(() =>
+    single ? reports(cache).get(version) : undefined,
+  );
   const data = response?.[0];
   const [error, problem] = useState("");
   const [status, notify] = useState("");
@@ -130,23 +156,29 @@ function Panel({
   const properties = multiple ? range : response?.[1];
   const technical = useTechnical(session, single);
   const technicalTitle = "Technical metadata";
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!single) return;
     let live = true;
-    if (single)
-      void invoke<[Detail, Properties]>("detail", { session, id: single.id })
-        .then((v) => {
-          if (live) {
-            problem("");
-            set(v);
-          }
-        })
-        .catch((e) => {
-          if (live) problem(String(e));
-        });
+    const previous = reports(cache).get(version);
+    if (previous) {
+      set(previous);
+      return;
+    }
+    void invoke<Snapshot>("detail", { session, id: single.id })
+      .then((v) => {
+        if (live) {
+          reports(cache).set(version, v);
+          problem("");
+          set(v);
+        }
+      })
+      .catch((e) => {
+        if (live) problem(String(e));
+      });
     return () => {
       live = false;
     };
-  }, [single?.id, session, revision]);
+  }, [version, cache]);
   useEffect(() => {
     if (data?.digest && preference(technicalTitle, false) && !technical.report)
       technical.load();
@@ -160,6 +192,7 @@ function Panel({
       void unlisten.then((fn) => fn()).catch(() => {});
     };
   }, [!!draft]);
+  const membership = properties?.membership;
   const values = properties?.values || {};
   const name = values.name || single?.name || "";
   const list = notes(values.notes);
@@ -220,6 +253,16 @@ function Panel({
         "Rating: " + data?.stars,
         "Favorite: " + (single?.favorite ? "Yes" : "No"),
         "Tags: " + data?.tags?.join(", "),
+        membership?.location && "Folder: " + membership.location,
+        membership?.collection.length
+          ? "Collections: " +
+            membership.collection.map((c) => c.name).join(", ")
+          : "",
+        membership?.label
+          ? "Label: " +
+            (lib.labels?.find((l) => l[0] === membership.label)?.[1] ||
+              membership.label)
+          : "",
         ...Object.entries(labels)
           .filter(([k]) => values[k])
           .map(([k, v]) => v + ": " + values[k]),
@@ -453,7 +496,7 @@ function Panel({
             )}
             {editable && (
               <Section title="Organization">
-                <Fields />
+                <Fields summary={membership} />
               </Section>
             )}
             {properties && (
@@ -524,7 +567,7 @@ function Panel({
                     </>
                   )}
                 </Section>
-                <Section title="Source and licensing">
+                <Section title="Source and licensing" initial={false}>
                   {[
                     "source",
                     "author",
@@ -675,7 +718,11 @@ function Panel({
               </>
             )}
             {single && data && (
-              <Section title="Storage and file identity" initial={false}>
+              <Section
+                title="Storage and file identity"
+                initial={false}
+                mounted={!!data.digest}
+              >
                 {rows(storage)}
                 {data.digest && (
                   <div className="identity">

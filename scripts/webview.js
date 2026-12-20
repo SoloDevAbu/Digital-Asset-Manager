@@ -502,7 +502,11 @@
       await wait(".identity code");
       await (await wait(".details img")).decode();
       const digest = find(".identity code").textContent;
-      find('[aria-label="Edit Author or creator"]').click();
+      const source = [
+        ...document.querySelectorAll(".meta-section summary"),
+      ].find((el) => el.textContent.includes("Source and licensing"));
+      source.click();
+      (await wait('[aria-label="Edit Author or creator"]')).click();
       enter(await wait('input[aria-label="Author or creator"]'), "Studio");
       (await wait(".property-edit .meta-primary")).click();
       await wait('[aria-label="Copy Author or creator"]');

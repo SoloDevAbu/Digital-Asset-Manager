@@ -164,7 +164,7 @@ export function preview({
       names: ids.slice(0, 4).map((i) => titles[i % 16]),
     };
   }
-  async function invoke(cmd: string, args: Args) {
+  async function invoke(cmd: string, args: Args): Promise<any> {
     if (cmd === "discover") {
       const r = args.request;
       const item = definitions.find((d) => d.id === r.id);
@@ -265,7 +265,14 @@ export function preview({
           for (const k of Object.keys(values))
             if (s.some((i: number) => authored.get(i)?.[k] !== values[k]))
               values[k] = null;
-        return { values, fields: custom };
+        return {
+          values,
+          fields: custom,
+          membership: await invoke("org_read", {
+            ...args,
+            request: { ...r, action: "summary" },
+          }),
+        };
       }
       if (r.action === "property") {
         for (const i of s) {
@@ -540,6 +547,10 @@ export function preview({
         },
         {
           fields: custom,
+          membership: await invoke("org_read", {
+            ...args,
+            request: { action: "summary", ids: [id] },
+          }),
           values: {
             description: titles[id % 16] + " · Reference series",
             ...authored.get(id),
