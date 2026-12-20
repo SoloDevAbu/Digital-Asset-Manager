@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:rust": "cargo test --all-targets --locked --manifest-path src-tauri/Cargo.toml",
-    "test:native": "cargo build --locked --manifest-path src-tauri/Cargo.toml --example fixtures && tauri build --debug --no-bundle --features native-smoke -- --locked && node scripts/native.mjs",
+    "test:native": "pnpm build && pnpm run test:native:prebuilt",
+    "test:native:prebuilt": "cargo build --locked --manifest-path src-tauri/Cargo.toml --example fixtures && tauri build --config .github/ci/prebuilt.json --debug --no-bundle --features native-smoke -- --locked && node scripts/native.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
