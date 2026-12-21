@@ -51,11 +51,6 @@ impl Key {
         }
         (self.bits ^ other.bits).count_ones()
     }
-    fn band(self, i: usize) -> usize {
-        // Interleave the low and high halves so a band spans different rows.
-        ((self.bits >> (8 * i)) & 255) as usize
-            | (((self.bits >> (64 + 8 * i)) & 255) as usize) << 8
-    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Pair {
@@ -67,35 +62,70 @@ struct Anchor {
     key: Key,
     next: [u32; 8],
 }
+// Each band owns a disjoint slice of the 128 bits. A failed exact
+// probe proves one mismatch, a failed radius-one probe proves two.
+// Use wider keys for the default threshold to reduce long posting lists.
+struct Band {
+    offset: usize,
+    shift: usize,
+    mask: usize,
+    probes: usize,
+}
 struct Bands {
+    layout: Vec<Band>,
     heads: Vec<u32>,
     anchors: Vec<Anchor>,
 }
 impl Bands {
-    fn new() -> Self {
+    fn new(limit: u32) -> Self {
+        let widths: &[usize] = match limit {
+            8..=12 => &[19, 19, 19, 19, 19, 19, 14],
+            13 => &[19, 19, 18, 18, 18, 18, 18],
+            _ => &[16; 8],
+        };
+        let expanded = (limit as usize + 1).saturating_sub(widths.len());
+        let (mut offset, mut shift) = (0, 0);
+        let mut layout = Vec::new();
+        for (i, &width) in widths.iter().enumerate() {
+            let len = 1 << width;
+            layout.push(Band {
+                offset,
+                shift,
+                mask: len - 1,
+                probes: if i < expanded { width } else { 0 },
+            });
+            shift += width;
+            offset += len;
+        }
+        debug_assert_eq!(shift, 128);
         Self {
-            heads: vec![0; 8 * 65536],
+            layout,
+            heads: vec![0; offset],
             anchors: vec![],
         }
     }
     fn add(&mut self, key: Key) {
         let index = self.anchors.len() as u32 + 1;
-        let next = std::array::from_fn(|i| {
-            std::mem::replace(&mut self.heads[i * 65536 + key.band(i)], index)
-        });
+        let mut next = [0; 8];
+        for (i, b) in self.layout.iter().enumerate() {
+            let bucket = b.offset + ((key.bits >> b.shift) as usize & b.mask);
+            next[i] = std::mem::replace(&mut self.heads[bucket], index);
+        }
         self.anchors.push(Anchor { key, next });
     }
     fn lookup(&self, key: Key, limit: u32, ignore: &HashSet<(i64, i64)>) -> Option<Pair> {
-        // <=7 flips guarantees an exact band, <=15 guarantees a band with <=1 flip.
         let mut best = None;
         let mut bound = limit + 1;
-        for change in 0..=if limit < 8 { 0 } else { 16 } {
-            if change > 0 && bound <= 8 {
+        for change in 0..=self.layout[0].probes {
+            if change > 0 && bound <= self.layout.len() as u32 {
                 break;
             }
-            for i in 0..8 {
-                let band = key.band(i) ^ ((1 << change) >> 1);
-                let mut idx = self.heads[i * 65536 + band];
+            for (i, b) in self.layout.iter().enumerate() {
+                if change > b.probes {
+                    continue;
+                }
+                let band = ((key.bits >> b.shift) as usize & b.mask) ^ ((1 << change) >> 1);
+                let mut idx = self.heads[b.offset + band];
                 while idx > 0 {
                     let a = &self.anchors[idx as usize - 1];
                     idx = a.next[i];
@@ -132,7 +162,7 @@ pub fn groups(
         .collect::<rusqlite::Result<HashSet<_>>>()?;
     let mut q=db.prepare("SELECT f.asset,f.bits,f.rgb FROM fingerprints f JOIN assets a ON a.id=f.asset WHERE f.version=? AND f.bits IS NOT NULL AND a.trashed=0 ORDER BY a.width*a.height DESC,a.bytes DESC,a.id")?;
     let mut rows = q.query([VERSION])?;
-    let mut bands = Bands::new();
+    let mut bands = Bands::new(limit);
     let mut pairs = vec![];
     let mut n = 0;
     while let Some(r) = rows.next()? {
@@ -214,13 +244,28 @@ mod tests {
             rgb: 0,
             bits: 0,
         };
-        let mut index = Bands::new();
+        let mut index = Bands::new(15);
         index.add(a);
         let b = Key {
             id: 2,
             bits: 0x00010101010101010101010101010101,
             ..a
         };
+        for radius in [7, 8, 10, 12, 13, 14, 15] {
+            let mut test = Bands::new(radius);
+            test.add(a);
+            let mut bits = 0u128;
+            for j in 0..radius {
+                let band = &test.layout[j as usize % test.layout.len()];
+                bits |= 1 << (band.shift + j as usize / test.layout.len());
+            }
+            assert_eq!(
+                test.lookup(Key { bits, ..b }, radius, &HashSet::new())
+                    .unwrap()
+                    .distance,
+                radius
+            );
+        }
         assert_eq!(index.lookup(b, 15, &HashSet::new()).unwrap().distance, 15);
         assert!(index.lookup(b, 14, &HashSet::new()).is_none());
         assert!(index.lookup(b, 15, &HashSet::from([(1, 2)])).is_none());

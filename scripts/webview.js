@@ -643,12 +643,14 @@
       if (!find(".bt-scroll").textContent.includes("Review-001"))
         throw Error("Rename preview did not resolve");
       find('.dialog [aria-label="Dismiss"]').click();
-      await wait('[aria-label="Duplicate review"]');
+      await wait('body:not(:has(.dialog)) [aria-label="Duplicate review"]');
       find('[aria-label="Duplicate review"]').click();
       await wait(".bt-metrics");
       find(".bt-tabs button:last-child").click();
+      await wait('.bt-tabs button:last-child[aria-pressed="true"]:enabled');
       await wait(".bt-metrics");
       find('.dialog [aria-label="Dismiss"]').click();
+      await wait("body:not(:has(.dialog)) .grid-scroll");
       await organizationCheck();
       await searchCheck();
       for (const mode of ["Masonry", "List", "Gallery", "Grid"]) {
