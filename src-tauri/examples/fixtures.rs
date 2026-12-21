@@ -2,6 +2,8 @@
 #![allow(dead_code, unused_imports)]
 #[path = "../src/catalog.rs"]
 mod catalog;
+#[path = "../src/color.rs"]
+mod color;
 #[path = "../src/discovery/mod.rs"]
 mod discovery;
 #[path = "../src/library.rs"]
@@ -57,6 +59,9 @@ fn main() -> Result<()> {
     );
     generate(target, count, args[3] == "photos")?;
     benchmark(target, count)?;
+    if std::env::var_os("DAM_COLOR_FIXTURE").is_some() {
+        color_profile(target, count)?;
+    }
     if std::env::var_os("DAM_SEARCH_FIXTURE").is_some() {
         discovery_profile(target, count)?;
     }
@@ -527,5 +532,136 @@ fn discovery_profile(target: &Path, n: usize) -> Result<()> {
         "{n} {links} relationships, rebuild + verify {:?}, discovery passed",
         start.elapsed()
     );
+    Ok(())
+}
+
+// Varied patches, gradients, neutrals and translucent edges. Keep this
+// opt-in so the baseline discovery fixture still measures an empty color index.
+fn color_profile(target: &Path, n: usize) -> Result<()> {
+    if n <= 10000 {
+        let start = Instant::now();
+        let mut samples = Vec::new();
+        for i in 0..n as u32 {
+            let seed = i.wrapping_mul(2654435761);
+            let img = image::RgbaImage::from_fn(64, 64, |x, y| {
+                let p = seed.rotate_left((x / 16) * 5);
+                let r = (p as u8).saturating_add(y as u8);
+                let g = if i % 8 == 0 { r } else { (p >> 8) as u8 };
+                let b = if i % 8 == 0 { r } else { (p >> 16) as u8 };
+                image::Rgba([r, g, b, if i % 5 == 0 { (x * 4) as u8 } else { 255 }])
+            });
+            let t = Instant::now();
+            let a = color::analyze(&img)?;
+            samples.push(t.elapsed());
+            assert_eq!(a.colors.iter().map(|c| c.1).sum::<i32>(), 10000);
+        }
+        samples.sort();
+        println!(
+            "{n} extraction {:?} p50 {:?} p95 {:?}",
+            start.elapsed(),
+            samples[n / 2],
+            samples[n * 95 / 100]
+        );
+        return Ok(());
+    }
+    let mut lib = library::open(target)?;
+    let size = |db: &rusqlite::Connection| -> Result<i64> {
+        Ok(db.query_row(
+            "SELECT page_count*page_size FROM pragma_page_count, pragma_page_size",
+            [],
+            |r| r.get(0),
+        )?)
+    };
+    let before = size(&lib.db)?;
+    // Construction only. Restore the normal cache before measuring discovery.
+    lib.db.execute_batch("PRAGMA cache_size=-131072")?;
+    let start = Instant::now();
+    for first in (1..=n).step_by(1000) {
+        let tx = lib.db.transaction()?;
+        for id in first..(first + 1000) {
+            let mut seed = (id as u32).wrapping_mul(2654435761);
+            let gray = id % 11 == 0;
+            let colors = [3400, 2100, 1500, 1000, 750, 550, 400, 300]
+                .into_iter()
+                .enumerate()
+                .map(|(slot, coverage)| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let rgb = if gray || slot == 7 {
+                        (seed >> 24) * 0x10101
+                    } else if slot == 0 && id % 7 == 0 {
+                        0x2563eb
+                    } else {
+                        seed >> 8
+                    };
+                    (rgb, coverage)
+                })
+                .collect();
+            color::store(
+                &tx,
+                id as i64,
+                "1729010100123456789-198237",
+                Some(&color::Analysis {
+                    colors,
+                    brightness: (seed % 101) as i32,
+                    saturation: if gray { 0 } else { ((seed >> 8) % 101) as i32 },
+                    gray,
+                    warmth: if gray {
+                        0
+                    } else if seed % 2 == 0 {
+                        1
+                    } else {
+                        -1
+                    },
+                }),
+            )?;
+        }
+        tx.commit()?;
+    }
+    println!(
+        "{n} color rows {} swatches in {:?}, overhead {} bytes",
+        n * 8,
+        start.elapsed(),
+        size(&lib.db)? - before
+    );
+    lib.db
+        .execute_batch("PRAGMA cache_size=-8192;PRAGMA shrink_memory")?;
+    let mut explain=lib.db.prepare("EXPLAIN QUERY PLAN SELECT asset FROM swatches WHERE cell IN (1,2) AND l BETWEEN 380 AND 500")?;
+    let plan: String = explain.query_row([], |r| r.get(3))?;
+    assert!(plan.contains("color_cells"));
+    println!("{plan}");
+    drop(explain);
+    for (name, text) in [
+        ("single", "color:#ff5733"),
+        ("brand", "dominant:#2563EB"),
+        ("multi", "color:#2563EB color:#B6378C"),
+        ("palette", "palette:#2563EB@3400,#B6378C@2100,#F2F2F2@300"),
+        ("neutral", "color:#ffffff"),
+        ("combined", "color:#2563EB tag:Architecture width:>100"),
+    ] {
+        let mut times = vec![];
+        let mut hits = 0;
+        for _ in 0..12 {
+            lib.view = None;
+            let t = Instant::now();
+            let p = lib.page(
+                Query {
+                    scope: "all".into(),
+                    order: "added".into(),
+                    text: text.into(),
+                    ..Default::default()
+                },
+                0,
+                80,
+            )?;
+            times.push(t.elapsed());
+            hits = p.total;
+        }
+        times.sort();
+        println!(
+            "{n} {name} {hits} hits p50 {:?} p95 {:?}",
+            times[6], times[11]
+        );
+        ensure!(hits > 0, "No hits for {name}");
+    }
     Ok(())
 }

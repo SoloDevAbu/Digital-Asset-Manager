@@ -78,6 +78,7 @@ fn choose(mode: &str, state: &State) -> Result<Option<Sources>> {
 
 #[tauri::command]
 pub async fn start_import(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Shared>,
     session: u64,
     mode: String,
@@ -85,7 +86,7 @@ pub async fn start_import(
     workers: usize,
     progress: Channel<serde_json::Value>,
 ) -> Reply<Option<(Report, Info)>> {
-    job(&state, move |s| {
+    let result = job(&state, move |s| {
         // Hold the lease throughout validation and copying so a destination
         // cannot be deleted and its ID reused between batches.
         let control = Arc::new(Control::with_destination(destination.clone()));
@@ -120,7 +121,11 @@ pub async fn start_import(
         let info = s.with(session, |lib| lib.info(session))?;
         Ok(Some((report, info)))
     })
-    .await
+    .await?;
+    if result.as_ref().is_some_and(|(r, _)| r.imported > 0) {
+        crate::color_jobs::schedule(&state, app, session, false);
+    }
+    Ok(result)
 }
 #[tauri::command]
 pub fn control_import(state: tauri::State<'_, Shared>, session: u64, action: String) -> Reply<()> {

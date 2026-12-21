@@ -284,8 +284,19 @@ impl Library {
         }
         let plan;
         let mut relevance = None;
+        let mut from = "assets";
         if !q.text.is_empty() || q.rules.is_some() {
-            plan = crate::discovery::compile(&self.db, q)?;
+            plan = crate::discovery::catalog_plan(&self.db, q)?;
+            // For selective membership tests prefer primary-key probes over
+            // walking every row of the default date index to avoid a sort.
+            if !plan.from.is_empty() {
+                from = &plan.from;
+            } else if plan.predicate.contains("id IN (SELECT")
+                && !plan.predicate.contains("NOT ")
+                && !plan.predicate.contains(" OR ")
+            {
+                from = "assets NOT INDEXED";
+            }
             conditions.push(&plan.predicate);
             args.extend(plan.args);
             relevance = plan.ordering;
@@ -314,7 +325,7 @@ impl Library {
             "added" | "modified" => "bucket DESC,",
             _ => "bucket,",
         };
-        let sql = format!("SELECT id,{key} AS bucket FROM assets WHERE {} ORDER BY {prefix} {ordering} LIMIT 1000001",conditions.join(" AND "));
+        let sql = format!("SELECT id,{key} AS bucket FROM {from} WHERE {} ORDER BY {prefix} {ordering} LIMIT 1000001",conditions.join(" AND "));
         let mut stmt = self.db.prepare_cached(&sql)?;
         let mut rows = stmt.query(params_from_iter(args))?;
         let mut parts: [Vec<i64>; 4] = Default::default();
@@ -399,6 +410,7 @@ impl Library {
         let revision: i64 = self
             .db
             .query_row("SELECT revision FROM sequence", [], |r| r.get(0))?;
+        let revision = crate::discovery::revision(&self.db, &q, revision)?;
         let mut groups = Vec::new();
         let ranked = q.ranked();
         let pristine_name = q.order != "name"
@@ -585,7 +597,7 @@ impl Library {
             .db
             .query_row("SELECT revision FROM sequence", [], |r| r.get(0))?;
         ensure!(
-            current == revision,
+            crate::discovery::revision(&self.db, &q, current)? == revision,
             "Library changed. Select the assets again."
         );
         ensure!(

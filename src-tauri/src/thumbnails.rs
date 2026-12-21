@@ -28,8 +28,18 @@ pub fn load_file(
     previous: Option<String>,
     src: &Path,
 ) -> Result<(Vec<u8>, String, bool)> {
+    sampled(root, key, edge, previous, src, None)
+}
+pub fn sampled(
+    root: &Path,
+    key: i64,
+    edge: u32,
+    previous: Option<String>,
+    src: &Path,
+    sample: Option<&mut Option<image::RgbaImage>>,
+) -> Result<(Vec<u8>, String, bool)> {
     load_or_render(root, key, edge, previous, src, || {
-        crate::media::render(src, edge)
+        crate::media::render_sample(src, edge, sample)
     })
 }
 
@@ -88,11 +98,12 @@ pub fn from_preview(
     edge: u32,
     version: Option<String>,
     src: &Path,
+    sample: Option<&mut Option<image::RgbaImage>>,
     lookup: impl FnOnce() -> Result<Option<String>>,
     persist: impl FnOnce(&str, &[u8]) -> Result<()>,
 ) -> Result<(Vec<u8>, String, bool)> {
     load_or_render(root, key, edge, version, src, || {
-        let (data, stamp, changed) = load_file(root, key, 512, lookup()?, src)?;
+        let (data, stamp, changed) = sampled(root, key, 512, lookup()?, src, sample)?;
         let preview = match decode_preview(&data) {
             Ok(preview) => {
                 if changed {

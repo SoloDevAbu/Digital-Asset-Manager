@@ -30,6 +30,14 @@ export const fields = {
   copyright: "Copyright holder",
   custom: "Custom field",
   extra: "Other metadata",
+  color: "Palette color",
+  dominant: "Dominant color",
+  palette: "Similar palette",
+  brightness: "Brightness (%)",
+  saturation: "Saturation (%)",
+  grayscale: "Grayscale",
+  temperature: "Temperature",
+  indexed: "Color index",
 };
 export type Field = keyof typeof fields;
 export const ops = {
@@ -80,6 +88,9 @@ export function operators(f: Field): Op[] {
     return ["eq", "within", "gt", "ge", "lt", "le", "between", "empty"];
   if (["width", "height", "rating", "size", "ratio", "resolution"].includes(f))
     return ["eq", "gt", "ge", "lt", "le", "between", "empty"];
+  if (["color", "palette", "dominant"].includes(f)) return ["eq"];
+  if (["brightness", "saturation"].includes(f))
+    return ["eq", "gt", "ge", "lt", "le", "between"];
   if (choices[f]) return ["eq"];
   return ["eq", "contains", "starts", "ends", "empty"];
 }
@@ -87,6 +98,9 @@ export const choices: Partial<Record<Field, string[]>> = {
   type: ["image", "video", "audio", "document", "font", "archive"],
   orientation: ["landscape", "portrait", "square"],
   favorite: ["true", "false"],
+  grayscale: ["true", "false"],
+  temperature: ["warm", "cool", "neutral"],
+  indexed: ["true", "false", "failed"],
   untagged: ["true", "false"],
   unorganized: ["true", "false"],
 };
@@ -115,6 +129,18 @@ export function quote(s: string) {
 }
 export function describe(rule: Rule): string {
   const { field, op = "eq", id, value, end, children } = rule;
+  if (["color", "palette", "dominant"].includes(field)) {
+    const [radius, coverage] = (end || "6,0").split(",");
+    return (
+      (rule.exclude ? "Exclude " : "") +
+      fields[field as Field] +
+      " " +
+      value?.replace(/@\d+/g, "").replaceAll(",", " ") +
+      " ±" +
+      radius +
+      (coverage !== "0" ? " ≥" + coverage + "%" : "")
+    );
+  }
   const title =
     field === "any" || field === "all"
       ? "(" +

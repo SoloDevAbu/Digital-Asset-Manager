@@ -21,6 +21,7 @@
     "@tauri-apps/api": "^2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2",
+    "colord": "2.9.4",
     "lucide-react": "^1.92.0",
     "pdfjs-dist": "6.2.108",
     "react": "^19",

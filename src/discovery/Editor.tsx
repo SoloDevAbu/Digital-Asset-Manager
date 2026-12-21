@@ -58,6 +58,9 @@ function Values({ rule: r, change }: Props) {
     };
   }, [f, r.value, call]);
   const hints: Partial<Record<Field, string[]>> = {
+    color: ["#2563EB"],
+    dominant: ["#2563EB"],
+    palette: ["#2563EB,#FF5733"],
     ext: lib?.formats,
     rating: ["5", "4", "3", "2", "1", "0"],
     size: ["1MB", "5MB", "10MB", "1GB"],
@@ -165,6 +168,28 @@ function Values({ rule: r, change }: Props) {
         ) : (
           <>
             {input("value")}
+            {["color", "dominant", "palette"].includes(f) &&
+              ["Tolerance", "Minimum coverage"].map((label, i) => {
+                const pair = (r.end || "6,0").split(",");
+                return (
+                  <label key={label} title={label}>
+                    {i ? "≥" : "±"}
+                    <input
+                      style={{ width: 52 }}
+                      type="number"
+                      min={0}
+                      max={i ? 100 : 25}
+                      aria-label={label}
+                      value={pair[i]}
+                      onChange={(e) => {
+                        pair[i] = e.target.value;
+                        change({ ...r, end: pair.join(",") });
+                      }}
+                    />
+                    {i ? "%" : ""}
+                  </label>
+                );
+              })}
             {op === "between" && input("end")}
             <datalist id={id}>
               {values.map((v, i) => (

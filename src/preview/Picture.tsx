@@ -1,3 +1,4 @@
+import { Eyedropper } from "../colors/Eyedropper";
 import { notes, type Mark } from "../assets/properties";
 import { Markers } from "../assets/PropertyEditor";
 import { useRead } from "../organization/store";
@@ -327,6 +328,16 @@ export function Picture({
         <span className="pv-note">
           Original unavailable · Showing library preview
         </span>
+      )}
+      {active && source && (
+        <Eyedropper
+          key={a.id}
+          width={iw}
+          height={ih}
+          angle={p.angle}
+          sx={ratio * p.fx}
+          sy={ratio * p.fy}
+        />
       )}
       <output>{+(100 * ratio).toFixed(1)}%</output>
     </div>

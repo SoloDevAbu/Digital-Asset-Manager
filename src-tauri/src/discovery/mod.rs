@@ -1,13 +1,15 @@
 //! Queries use typed leaf predicates or bounded boolean groups. SQL identifiers
 //! are selected here, never supplied by a client.
+mod chroma;
 mod index;
 mod parser;
+pub use chroma::revision;
 mod plan;
 mod saved;
 use crate::catalog::Query;
 use anyhow::{bail, ensure, Context, Result};
 pub use index::{flush, install};
-pub use plan::{compile, quick_ranks};
+pub use plan::{catalog_plan, compile, quick_ranks};
 use rusqlite::{params, params_from_iter, Connection};
 pub use saved::{dispatch, repair_links};
 use serde::{Deserialize, Serialize};
@@ -49,6 +51,14 @@ pub enum Field {
     Copyright,
     License,
     Custom,
+    Color,
+    Dominant,
+    Palette,
+    Grayscale,
+    Temperature,
+    Brightness,
+    Saturation,
+    Indexed,
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]

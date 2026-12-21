@@ -71,6 +71,7 @@ function preference(title: string, initial = true) {
     (localStorage.getItem("inspector." + title) ?? String(initial)) === "true"
   );
 }
+import { PalettePanel } from "../colors/PalettePanel";
 function Section({
   title,
   initial = true,
@@ -490,7 +491,21 @@ function Panel({
                 </Section>
                 {error && <p role="alert">{error}</p>}
                 {data && (
-                  <Section title="General information">{rows(general)}</Section>
+                  <>
+                    <Section title="General information">
+                      {rows(general)}
+                    </Section>
+                    {single &&
+                      (data.mime?.startsWith("image/") || single.width > 0) && (
+                        <Section title="Color palette" initial={false}>
+                          <PalettePanel
+                            key={session + "/" + single.id}
+                            session={session}
+                            id={single.id}
+                          />
+                        </Section>
+                      )}
+                  </>
                 )}
               </>
             )}

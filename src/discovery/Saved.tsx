@@ -25,7 +25,10 @@ export const icons = {
   camera: Camera,
   bookmark: Bookmark,
 };
-type Listing = { items: (Summary & { relative?: boolean })[]; more: boolean };
+type Listing = {
+  items: (Summary & { relative?: boolean; chromatic?: boolean })[];
+  more: boolean;
+};
 function Section({ kind }: { kind: Summary["kind"] }) {
   const { lib, call, run, version, active, create } = useFinder();
   const smart = kind === "smart",
@@ -78,6 +81,30 @@ function Section({ kind }: { kind: Summary["kind"] }) {
       clearTimeout(next);
     };
   }, [list, expanded, lib?.revision, call, smart, tick]);
+  useEffect(() => {
+    const ids = list.items.filter((i) => i.chromatic).map((i) => i.id);
+    if (!smart || !expanded || !ids.length) return;
+    let live = true,
+      timer: number | undefined;
+    function schedule() {
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        call<[number, number][]>("counts", { ids })
+          .then((rows) => {
+            if (live)
+              update((old) => ({ ...old, ...Object.fromEntries(rows) }));
+          })
+          .catch(() => {});
+      }, 1500);
+    }
+    window.addEventListener("palette-index", schedule);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      window.removeEventListener("palette-index", schedule);
+    };
+  }, [smart, expanded, list, call, lib?.revision]);
   return (
     <section className="saved">
       <div>

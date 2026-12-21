@@ -152,6 +152,44 @@ pub fn inspect(path: &Path, ext: &str, first: &[u8], size: u64) -> Result<Media>
     Ok(result)
 }
 pub fn render(path: &Path, edge: u32) -> Result<Vec<u8>> {
+    render_sample(path, edge, None)
+}
+pub fn sample(path: &Path) -> Result<image::RgbaImage> {
+    let mut out = None;
+    render_sample(path, 0, Some(&mut out))?;
+    out.context("No pixel sample")
+}
+fn sample_pixels(img: &DynamicImage, profile: Option<Vec<u8>>) -> image::RgbaImage {
+    let mut rgba = img
+        .resize_exact(
+            img.width().min(64),
+            img.height().min(64),
+            image::imageops::FilterType::Nearest,
+        )
+        .into_rgba8();
+    if let Some(data) = profile.filter(|x| x.len() <= 1 << 20) {
+        use moxcms::{ColorProfile, Layout};
+        if let Ok(transform) = ColorProfile::new_from_slice(&data).and_then(|p| {
+            p.create_transform_8bit(
+                Layout::Rgba,
+                &ColorProfile::new_srgb(),
+                Layout::Rgba,
+                Default::default(),
+            )
+        }) {
+            let mut output = rgba.clone();
+            if transform.transform(&rgba, &mut output).is_ok() {
+                rgba = output;
+            }
+        }
+    }
+    rgba
+}
+pub fn render_sample(
+    path: &Path,
+    edge: u32,
+    mut sample: Option<&mut Option<image::RgbaImage>>,
+) -> Result<Vec<u8>> {
     ensure!(
         path.metadata()?.len() <= 128 << 20,
         "Original exceeds preview budget"
@@ -159,7 +197,7 @@ pub fn render(path: &Path, edge: u32) -> Result<Vec<u8>> {
     let img = if path.extension().is_some_and(|e| e == "svg") {
         let tree = svg(path)?;
         let size = tree.size();
-        let scale = edge as f32 / size.width().max(size.height());
+        let scale = (if edge == 0 { 128 } else { edge }) as f32 / size.width().max(size.height());
         let mut pixels = tiny_skia::Pixmap::new(
             (size.width() * scale).round().max(1.) as u32,
             (size.height() * scale).round().max(1.) as u32,
@@ -180,7 +218,12 @@ pub fn render(path: &Path, edge: u32) -> Result<Vec<u8>> {
                 }
             }
         }
-        DynamicImage::ImageRgba8(rgba)
+        let image = DynamicImage::ImageRgba8(rgba);
+        if edge == 0 {
+            *sample.unwrap() = Some(sample_pixels(&image, None));
+            return Ok(vec![]);
+        }
+        image
     } else {
         let mut dec = decoder(path)?;
         let (w, h) = dec.dimensions();
@@ -191,7 +234,16 @@ pub fn render(path: &Path, edge: u32) -> Result<Vec<u8>> {
         let orient = dec
             .orientation()
             .unwrap_or(image::metadata::Orientation::NoTransforms);
+        let profile = sample
+            .as_ref()
+            .and_then(|_| dec.icc_profile().ok().flatten());
         let decoded = DynamicImage::from_decoder(dec)?;
+        if let Some(out) = sample.take() {
+            *out = Some(sample_pixels(&decoded, profile));
+            if edge == 0 {
+                return Ok(vec![]);
+            }
+        }
         let mut img = if w <= edge && h <= edge {
             decoded
         } else {
