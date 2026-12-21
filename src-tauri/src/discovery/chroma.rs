@@ -159,13 +159,21 @@ pub fn match_rule(
                 // Group matching index entries once instead of rereading up to
                 // eight rows per hit. OR and exclusion retain membership semantics.
                 if let Some(from) = join.as_deref_mut().filter(|f| f.is_empty() && !r.exclude) {
-                    *from=format!("(SELECT asset AS candidate, min({cost}) AS distance FROM swatches INDEXED BY color_cells WHERE {bounds} GROUP BY asset) CROSS JOIN assets ON id=candidate");
+                    *from=format!("(SELECT asset AS candidate, min({cost}) AS distance FROM swatches INDEXED BY color_cells WHERE {bounds}");
                     clauses.push("1".to_string());
                     scores.push(format!("{weight}*distance"));
                 } else {
-                    clauses.push(format!(
-                        "id IN (SELECT asset FROM swatches INDEXED BY color_cells WHERE {bounds})"
-                    ));
+                    let membership = format!(
+                        "IN (SELECT asset FROM swatches INDEXED BY color_cells WHERE {bounds})"
+                    );
+                    if let Some(from) = join.as_deref_mut() {
+                        // Intersect before grouping, sorting and fetching assets.
+                        // This also avoids re-reading rejected candidates.
+                        from.push_str(&format!(" AND asset {membership}"));
+                        clauses.push("1".to_string());
+                    } else {
+                        clauses.push(format!("id {membership}"));
+                    }
                     if !r.exclude {
                         ensure!(scores.len() < 16, "Use at most sixteen color targets");
                         scores.push(format!("{weight} * coalesce((SELECT min({cost}) FROM swatches WHERE asset=assets.id AND {filter}),1000000)"));

@@ -357,6 +357,34 @@ fn color_index_and_smart_rules() -> Result<()> {
     );
     assert_eq!(ids(&mut lib, "indexed:false")?, [3, 4]);
     assert!(ids(&mut lib, "color:#xyz").is_err());
+    assert_eq!(ids(&mut lib, "color:#ffffff color:#ff5733")?, [1, 2]);
+    assert!(ids(&mut lib, "color:#00ff00 color:#ff5733")?.is_empty());
+    assert_eq!(ids(&mut lib, "color:#ff5733 label:red")?, [1]);
+    let mut any = q("");
+    any.rules = Some(serde_json::from_value(json!({"field":"any","children":[
+      {"field":"color","value":"#ff5733","end":"0,80"},
+      {"field":"all","children":[{"field":"dominant","value":"#fa5533","end":"0,80"},{"field":"temperature","value":"warm"}]}
+    ]}))?);
+    assert_eq!(lib.page(any, 0, 80)?.total, 2);
+    let mut exact = q("");
+    exact.rules = Some(serde_json::from_value(
+        json!({"field":"color","value":"#ffffff","end":"0,21"}),
+    )?);
+    assert_eq!(lib.page(exact, 0, 80)?.total, 0);
+    let rev = lib.page(q("color:#ffffff"), 0, 80)?.revision;
+    lib.db.execute(
+        "UPDATE preferences SET value=value+1 WHERE key='color_epoch'",
+        [],
+    )?;
+    assert_ne!(rev, lib.page(q("color:#ffffff"), 0, 80)?.revision);
+    lib.db
+        .execute("UPDATE assets SET trashed=1 WHERE id=1", [])?;
+    let mut trash = q("color:#ffffff");
+    trash.scope = "trash".into();
+    assert_eq!(lib.page(trash, 0, 80)?.total, 1);
+    lib.db
+        .execute("UPDATE assets SET trashed=0 WHERE id=1", [])?;
+
     let mut query = q("");
     query.rules = Some(serde_json::from_value(
         json!({"field":"palette","value":"#ff5733@8000,#FFFFFF@2000","end":"0,20"}),

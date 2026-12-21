@@ -51,11 +51,15 @@ fn build_plan(db: &Connection, q: &Query, catalog: bool) -> Result<Plan> {
     } else {
         None
     };
+    let mut from = plan.join.unwrap_or_default();
+    if !from.is_empty() {
+        from.push_str(" GROUP BY asset) CROSS JOIN assets ON id=candidate");
+    }
     Ok(Plan {
         predicate,
         ordering: order,
         args: plan.args,
-        from: plan.join.unwrap_or_default(),
+        from,
     })
 }
 
