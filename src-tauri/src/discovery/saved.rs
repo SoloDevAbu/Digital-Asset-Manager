@@ -228,7 +228,7 @@ fn save(db: &Connection, r: &Request, mut rule: Rule) -> Result<i64> {
     Ok(id)
 }
 const SUMMARY: &str =
-    "json_object('id',id,'kind',kind,'name',name,'category',category,'icon',icon,'color',color,'relative',rule LIKE '%within%' OR rule LIKE '%today%' OR rule LIKE '%yesterday%' OR rule GLOB '*[0-9]d*')";
+    "json_object('id',id,'kind',kind,'name',name,'category',category,'icon',icon,'color',color,'chromatic',instr(rule,'\"field\":\"color\"')>0 OR instr(rule,'\"field\":\"dominant\"')>0 OR instr(rule,'\"field\":\"palette\"')>0 OR instr(rule,'\"field\":\"brightness\"')>0 OR instr(rule,'\"field\":\"saturation\"')>0 OR instr(rule,'\"field\":\"grayscale\"')>0 OR instr(rule,'\"field\":\"temperature\"')>0 OR instr(rule,'\"field\":\"indexed\"')>0,'relative',rule LIKE '%within%' OR rule LIKE '%today%' OR rule LIKE '%yesterday%' OR rule GLOB '*[0-9]d*')";
 fn preview(db: &Connection, q: &Query) -> Result<Value> {
     let p = compile(db, q)?;
     let mut constraints = vec![

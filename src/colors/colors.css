@@ -1,0 +1,257 @@
+.pig-panel,
+.pig-search,
+.pig-grid > div,
+.pig-grid > div > label {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text);
+  text-align: left;
+}
+.pig-panel {
+  padding: 10px 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pig-row,
+.pig-values,
+.pig-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pig-row:has(> small:empty) small:empty {
+  display: none;
+}
+.pig-panel small,
+.pig-search small {
+  font-size: 11px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.pig-row button,
+.pig-panel button,
+.pig-panel select,
+.pig-search select,
+.pig-search input:not([type="range"], [type="checkbox"]),
+.pig-drop > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--ink);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+  border-radius: 6px;
+  min-height: 28px;
+  font-size: 12px;
+}
+.pig-panel button:hover,
+.pig-row button:hover,
+.pig-panel button[aria-pressed="true"],
+.pig-row button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.pig-panel button:focus-visible,
+.pig-search button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pig-dot,
+.pig-swatches i,
+.pig-chips button[style] {
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px #80808045;
+  flex: none;
+}
+.pig-chips button[style] {
+  padding: 0;
+  min-height: 0;
+}
+.pig-chips button[style]:hover {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.pig-strip {
+  display: flex;
+  height: 32px;
+  border-radius: 7px;
+  overflow: hidden;
+  outline: 1px solid var(--border);
+}
+.pig-strip button {
+  padding: 0;
+  min-width: 6px;
+  border: 0;
+  border-radius: 0;
+}
+.pig-strip button:is(:hover, :focus-visible) {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.pig-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(54px, 1fr));
+  gap: 4px;
+}
+.pig-swatches button {
+  flex-direction: column;
+  padding: 4px 2px;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.pig-swatches i {
+  width: 90%;
+}
+.pig-values button[title] {
+  font:
+    11px ui-monospace,
+    monospace;
+}
+.pig-search {
+  padding: 18px 22px;
+  width: min(670px, 94vw);
+  gap: 14px;
+}
+.pig-grid {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: 1.25fr 1fr;
+}
+.pig-grid > div {
+  align-content: start;
+  gap: 12px;
+}
+.pig-grid label {
+  accent-color: var(--accent);
+}
+.pig-grid input[type="range"] {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--accent);
+}
+.pig-search input[aria-label="HEX, RGB or HSL"] {
+  flex: 1;
+  min-width: 85px;
+  font-family: monospace;
+}
+.pig-search input[type="number"] {
+  width: 58px;
+}
+.pig-grid .pig-hue {
+  appearance: none;
+  border-radius: 10px;
+  background: linear-gradient(
+    to right,
+    red,
+    #ff0,
+    lime,
+    cyan,
+    blue,
+    magenta,
+    red
+  );
+}
+.pig-plane {
+  background-image:
+    linear-gradient(transparent, #000),
+    linear-gradient(to right, #fff, transparent);
+  height: 146px;
+  cursor: crosshair;
+  position: relative;
+  border-radius: 8px;
+  touch-action: none;
+}
+.pig-plane i {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 2px solid white;
+  box-shadow: 0 0 3px #0009;
+  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+}
+.pig-chips small {
+  width: 100%;
+}
+.pig-index {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.pig-row .pig-apply {
+  margin-left: auto;
+  color: white;
+  background: var(--violet);
+  padding: 8px 15px;
+}
+.pig-row .pig-apply:hover {
+  color: white;
+  filter: brightness(1.1);
+}
+button[data-color-state="running"] {
+  color: var(--accent);
+  background: var(--highlight);
+}
+.pig-sampler {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  z-index: 3;
+}
+.pig-drop {
+  position: absolute;
+  z-index: 4;
+  top: 12px;
+  right: 12px;
+  cursor: default;
+  max-height: 93%;
+  overflow: auto;
+}
+.pig-drop .pig-panel {
+  width: 220px;
+  max-width: 36vw;
+  padding: 12px;
+  background: var(--bg);
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+.pig-loupe {
+  position: relative;
+  width: 108px;
+  height: 108px;
+  margin: auto;
+}
+.pig-loupe:after {
+  content: "";
+  position: absolute;
+  inset: 48px;
+  border: 1px solid white;
+  outline: 1px solid black;
+}
+.pig-loupe canvas {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+@media (max-width: 610px) {
+  .pig-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.pig-grid > div > label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pig-chips button[style] {
+  width: 21px;
+  height: 21px;
+}
+.pig-chips {
+  gap: 5px;
+}

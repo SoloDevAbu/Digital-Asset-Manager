@@ -322,3 +322,106 @@ fn metadata_migration_rolls_back_ddl_and_version() -> Result<()> {
     );
     Ok(())
 }
+#[test]
+fn color_index_and_smart_rules() -> Result<()> {
+    use crate::color::*;
+    let (_dir, mut lib) = fixture()?;
+    let fill = |id, rgb| {
+        store(
+            &lib.db,
+            id,
+            "fixture",
+            Some(&Analysis {
+                colors: vec![(rgb, 8000), (0xffffff, 2000)],
+                brightness: 90,
+                saturation: 80,
+                gray: false,
+                warmth: 1,
+            }),
+        )
+    };
+    fill(1, 0xff5733)?;
+    fill(2, 0xfa5533)?;
+    assert_eq!(ids(&mut lib, "color:#ff5733")?, [1, 2]);
+    assert!(ids(&mut lib, "dominant:#FFFFFF")?.is_empty());
+    assert_eq!(
+        ids(&mut lib, "color:#FFFFFF tag:Design rating:>=4 type:image")?,
+        [1]
+    );
+    assert_eq!(
+        ids(
+            &mut lib,
+            "brightness:>70 saturation:>=80 grayscale:false temperature:warm"
+        )?,
+        [1, 2]
+    );
+    assert_eq!(ids(&mut lib, "indexed:false")?, [3, 4]);
+    assert!(ids(&mut lib, "color:#xyz").is_err());
+    assert_eq!(ids(&mut lib, "color:#ffffff color:#ff5733")?, [1, 2]);
+    assert!(ids(&mut lib, "color:#00ff00 color:#ff5733")?.is_empty());
+    assert_eq!(ids(&mut lib, "color:#ff5733 label:red")?, [1]);
+    let mut any = q("");
+    any.rules = Some(serde_json::from_value(json!({"field":"any","children":[
+      {"field":"color","value":"#ff5733","end":"0,80"},
+      {"field":"all","children":[{"field":"dominant","value":"#fa5533","end":"0,80"},{"field":"temperature","value":"warm"}]}
+    ]}))?);
+    assert_eq!(lib.page(any, 0, 80)?.total, 2);
+    let mut exact = q("");
+    exact.rules = Some(serde_json::from_value(
+        json!({"field":"color","value":"#ffffff","end":"0,21"}),
+    )?);
+    assert_eq!(lib.page(exact, 0, 80)?.total, 0);
+    let rev = lib.page(q("color:#ffffff"), 0, 80)?.revision;
+    lib.db.execute(
+        "UPDATE preferences SET value=value+1 WHERE key='color_epoch'",
+        [],
+    )?;
+    assert_ne!(rev, lib.page(q("color:#ffffff"), 0, 80)?.revision);
+    lib.db
+        .execute("UPDATE assets SET trashed=1 WHERE id=1", [])?;
+    let mut trash = q("color:#ffffff");
+    trash.scope = "trash".into();
+    assert_eq!(lib.page(trash, 0, 80)?.total, 1);
+    lib.db
+        .execute("UPDATE assets SET trashed=0 WHERE id=1", [])?;
+
+    let mut query = q("");
+    query.rules = Some(serde_json::from_value(
+        json!({"field":"palette","value":"#ff5733@8000,#FFFFFF@2000","end":"0,20"}),
+    )?);
+    assert_eq!(lib.page(query.clone(), 0, 80)?.total, 1);
+    let smart = dispatch(
+        &lib.db,
+        json!({"action":"save","name":"Coral","kind":"smart","icon":"spark","color":"#ff5733","rule":query.rules}),
+    )?;
+    assert_eq!(
+        dispatch(&lib.db, json!({"action":"counts","ids":[smart]}))?[0][1],
+        1
+    );
+    lib.db.execute("UPDATE color_analysis SET version=0", [])?;
+    lib.view = None;
+    assert!(ids(&mut lib, "color:#ff5733")?.is_empty());
+    lib.db.execute("DELETE FROM assets WHERE id=1", [])?;
+    assert!(!lib
+        .db
+        .prepare("SELECT 1 FROM swatches WHERE asset=1")?
+        .exists([])?);
+    Ok(())
+}
+#[test]
+fn color_migration_rolls_back() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch("PRAGMA user_version=6;CREATE TABLE swatches(x)")?;
+    {
+        let tx = db.transaction()?;
+        assert!(tx
+            .execute_batch(include_str!("../../migrations/007.sql"))
+            .is_err());
+    }
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?,
+        6
+    );
+    assert!(db.prepare("SELECT * FROM color_analysis").is_err());
+    Ok(())
+}

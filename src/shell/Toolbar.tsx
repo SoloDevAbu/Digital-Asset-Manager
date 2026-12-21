@@ -1,3 +1,4 @@
+import { ColorSearch } from "../colors/ColorSearch";
 import { SearchBox } from "../discovery/Search";
 import { useFinder } from "../discovery/store";
 import { type RefObject } from "react";
@@ -84,6 +85,9 @@ export function Toolbar({
         </button>
         <h1>{title}</h1>
         <SearchBox key={lib?.session} input={search} />
+        {lib && (
+          <ColorSearch key={"colors-" + lib.session} session={lib.session} />
+        )}
         <Icon
           label="Import"
           className="import"

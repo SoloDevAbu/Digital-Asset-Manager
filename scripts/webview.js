@@ -76,6 +76,99 @@
     ).set.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
+  // Opt-in release workload. Use real managed images and native events.
+  async function colorProfile() {
+    const search = () => find('[aria-label="Search by color"]');
+    async function press(name) {
+      const t = performance.now();
+      while (performance.now() - t < 5000) {
+        const el = [...document.querySelectorAll(".pig-index button")].find(
+          (b) => b.textContent === name,
+        );
+        if (el) {
+          el.click();
+          await frame();
+          return;
+        }
+        await frame();
+      }
+      throw Error("Missing color index control " + name);
+    }
+    const summary = (a) => {
+      a.sort((a, b) => a - b);
+      return {
+        n: a.length,
+        p50: a[Math.floor(a.length / 2)],
+        p95: a[Math.ceil(0.95 * a.length) - 1],
+      };
+    };
+    await mark("color-import");
+    await importFiles();
+    await wait('.tile[data-managed="true"]');
+    search().click();
+    await press("Index images");
+    await press("Pause");
+    await press("Resume");
+    await press("Cancel");
+    await press("Index images");
+    const picker = await wait(".pig-hue");
+    const moves = [];
+    for (let i = 0; i < 60; i++) {
+      const before = performance.now();
+      enter(picker, String(i * 5));
+      await frame();
+      moves.push(performance.now() - before);
+    }
+    find('.dialog [aria-label="Dismiss"]').click();
+    const ticks = [];
+    const t = performance.now();
+    while (
+      !find('[data-stage="Complete"]') ||
+      search().dataset.colorState !== "complete"
+    ) {
+      if (
+        performance.now() - t > 210000 ||
+        search().dataset.colorState === "error"
+      )
+        throw Error("Color index incomplete");
+      const before = performance.now();
+      find(".grid-scroll").scrollTop += 20;
+      await frame();
+      ticks.push(performance.now() - before);
+    }
+    await mark("palette");
+    find(".grid-scroll").scrollTop = 0;
+    find('[aria-label="Dismiss import"]').click();
+    (await wait('.tile[data-index="0"][data-managed="true"]')).click();
+    await wait(".identity code");
+    const section = () =>
+      [...document.querySelectorAll(".meta-section summary")].find(
+        (el) => el.textContent === "Color palette",
+      );
+    section().click();
+    await wait(".pig-swatches");
+    const cached = [];
+    for (let i = 0; i < 32; i++) {
+      const start = performance.now();
+      find('.tile[data-index="' + ((i + 1) % 6) + '"]').click();
+      await frame();
+      await wait(".pig-swatches");
+      cached.push(performance.now() - start);
+    }
+    const hex = find(".pig-panel b").textContent;
+    section().click();
+    const latency = await results("color:" + hex);
+    await mark("color-recovery");
+    await sleep(10000);
+    await send(
+      JSON.stringify({
+        picker: summary(moves),
+        cached: summary(cached),
+        frames: summary(ticks),
+        latency,
+      }),
+    );
+  }
   const diagnostics = {};
   async function results(value) {
     const start = performance.now();
@@ -516,6 +609,13 @@
       tech.click();
       await wait('[aria-label="Copy Pixel format"]');
       tech.click();
+      const palette = [
+        ...document.querySelectorAll(".meta-section summary"),
+      ].find((el) => el.textContent === "Color palette");
+      palette.click();
+      (await wait(".pig-swatches button")).click();
+      await wait(".pig-values button");
+      palette.click();
       await organizationCheck();
       await searchCheck();
       for (const mode of ["Masonry", "List", "Gallery", "Grid"]) {
@@ -553,6 +653,10 @@
     await sleep(5000);
     await mark("idle");
     await sleep(10000);
+    if (window.__colorBench) {
+      await colorProfile();
+      return;
+    }
     if (window.__searchBench) {
       await searchProfile();
       return;

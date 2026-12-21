@@ -56,7 +56,12 @@ impl Request {
             "Use a range for large selections"
         );
         if let Some(spec) = self.selection.take() {
-            let rev = spec.revision;
+            let rev = if spec.revision < 0 {
+                lib.db
+                    .query_row("SELECT revision FROM sequence", [], |r| r.get(0))?
+            } else {
+                spec.revision
+            };
             return Ok((lib.resolve(spec)?, Some(rev)));
         }
         Ok((std::mem::take(&mut self.ids), None))

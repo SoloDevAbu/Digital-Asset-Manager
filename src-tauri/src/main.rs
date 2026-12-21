@@ -3,6 +3,8 @@
     windows_subsystem = "windows"
 )]
 mod catalog;
+mod color;
+mod color_jobs;
 mod discover_commands;
 mod discovery;
 mod embedded;
@@ -33,6 +35,7 @@ use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
 struct State {
+    colors: color_jobs::Manager,
     viewer: preview::Manager,
     inspector: embedded::Manager,
     drafting: std::sync::atomic::AtomicBool,
@@ -159,6 +162,7 @@ async fn library_action(
         state.session.store(session, SeqCst);
         state.viewer.clear();
         state.inspector.clear();
+        state.colors.reset(session);
         state.latest.store(0, SeqCst);
         *state.retry.lock().unwrap() = None;
         state.dropped.lock().unwrap().clear();
@@ -299,6 +303,9 @@ async fn thumbnail(
                 )
             })
         };
+        let mut sample = None;
+        let collect = key < 0 && (s.colors.running() || s.task.lock().unwrap().is_some());
+        let output = collect.then_some(&mut sample);
         let (data, version, changed) = match src {
             Some((path, side))
                 if side > 512
@@ -311,14 +318,18 @@ async fn thumbnail(
                     edge,
                     previous,
                     &path,
+                    output,
                     || s.with(session, |lib| thumbnails::previous(&lib.db, key, 512)),
                     |stamp, bytes| store(512, stamp, bytes, true),
                 )?
             }
-            Some((path, _)) => thumbnails::load_file(&root, key, edge, previous, &path)?,
+            Some((path, _)) => thumbnails::sampled(&root, key, edge, previous, &path, output)?,
             None => thumbnails::load(&root, key, edge, previous)?,
         };
         store(edge, &version, &data, changed)?;
+        if collect {
+            s.colors.visible(session, -key, version, sample);
+        }
         Ok(tauri::ipc::Response::new(data))
     })
     .await
@@ -387,6 +398,10 @@ fn main() {
                 window.eval("window.__importBench=true").unwrap();
             }
             #[cfg(feature = "bench-ui")]
+            if std::env::var_os("DAM_COLOR_BENCH").is_some() {
+                window.eval("window.__colorBench=true").unwrap();
+            }
+            #[cfg(feature = "bench-ui")]
             if std::env::var_os("DAM_BROWSE_BENCH").is_some() {
                 window.eval("window.__browseBench=true").unwrap();
             }
@@ -437,6 +452,9 @@ fn main() {
     };
     builder
         .invoke_handler(tauri::generate_handler![
+            color_jobs::palette_info,
+            color_jobs::color_index,
+            color_jobs::save_palette,
             preview::preview_open,
             preview::preview_close,
             preview::waveform,

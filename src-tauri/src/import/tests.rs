@@ -472,6 +472,7 @@ fn managed_grid_tiers_share_a_bounded_preview() -> Result<()> {
             edge,
             None,
             &path,
+            None,
             || Ok(prior),
             |stamp, bytes| {
                 generated = true;
@@ -488,6 +489,7 @@ fn managed_grid_tiers_share_a_bounded_preview() -> Result<()> {
             edge,
             Some(version),
             &path,
+            None,
             || panic!("small tier already cached"),
             |_, _| unreachable!(),
         )?;

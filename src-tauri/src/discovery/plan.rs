@@ -5,8 +5,18 @@ pub struct Plan {
     pub predicate: String,
     pub ordering: Option<String>,
     pub args: Vec<String>,
+    pub from: String,
 }
 pub fn compile(db: &Connection, q: &Query) -> Result<Plan> {
+    build_plan(db, q, false)
+}
+pub fn catalog_plan(db: &Connection, q: &Query) -> Result<Plan> {
+    build_plan(db, q, true)
+}
+fn build_plan(db: &Connection, q: &Query, catalog: bool) -> Result<Plan> {
+    fn conjunction(rule: &Rule) -> bool {
+        !rule.exclude && rule.field != Field::Any && rule.children.iter().all(conjunction)
+    }
     let mut children = parser::parse(&q.text)?;
     if let Some(rule) = &q.rules {
         children.push(rule.clone());
@@ -17,9 +27,20 @@ pub fn compile(db: &Connection, q: &Query) -> Result<Plan> {
         trash: q.scope == "trash",
         fuzzy: q.fuzzy,
         nodes: 0,
+        scores: vec![],
+        join: (catalog
+            && children.iter().all(conjunction)
+            && q.group.is_empty()
+            && (q.relevance || (q.order == "added" && q.direction != "asc")))
+            .then(String::new),
     };
     let predicate = plan.build(&Rule::group(children.clone()), 0)?;
-    let order = if q.relevance && q.group.is_empty() {
+    let order = if !plan.scores.is_empty()
+        && q.group.is_empty()
+        && (q.relevance || (q.order == "added" && q.direction != "asc"))
+    {
+        Some(format!("{} ASC, id DESC", plan.scores.join(" + ")))
+    } else if q.relevance && q.group.is_empty() {
         children.iter().find(|r|r.field==Field::Text && !r.exclude).map(|r|{
             let s=plan.put(r.value.clone());
             let prefix=plan.put(format!("{}%",like(&r.value)));
@@ -30,10 +51,15 @@ pub fn compile(db: &Connection, q: &Query) -> Result<Plan> {
     } else {
         None
     };
+    let mut from = plan.join.unwrap_or_default();
+    if !from.is_empty() {
+        from.push_str(" GROUP BY asset) CROSS JOIN assets ON id=candidate");
+    }
     Ok(Plan {
         predicate,
         ordering: order,
         args: plan.args,
+        from,
     })
 }
 
@@ -101,6 +127,8 @@ struct Builder<'a> {
     trash: bool,
     fuzzy: bool,
     nodes: usize,
+    scores: Vec<String>,
+    join: Option<String>,
 }
 impl Builder<'_> {
     fn put(&mut self, s: String) -> &'static str {
@@ -162,6 +190,8 @@ impl Builder<'_> {
         };
         let sql = match field {
             All | Any => unreachable!(),
+            Color | Dominant | Palette | Grayscale | Temperature | Brightness | Saturation
+            | Indexed => return chroma::match_rule(r, cmp, &mut self.scores, self.join.as_mut()),
             Text => {
                 ensure!(
                     matches!(r.op, Op::Prefix | Op::Phrase | Op::Contains | Op::Eq),

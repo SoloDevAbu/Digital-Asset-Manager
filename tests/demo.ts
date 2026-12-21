@@ -140,17 +140,19 @@ export function preview({
       ? r.field === "all"
         ? r.children.every((x: any) => match(x, i))
         : r.children.some((x: any) => match(x, i))
-      : r.field === "type"
-        ? v === "image"
-        : r.field === "ext"
-          ? formats[i % 5].toLowerCase() === v
-          : r.field === "tag"
-            ? tags[label[i % 16]].toLowerCase() === v
-            : r.field === "favorite"
-              ? favorite(i) === (v === "true")
-              : ["text", "name"].includes(r.field)
-                ? titles[i % 16].toLowerCase().includes(v)
-                : true;
+      : ["color", "dominant"].includes(r.field)
+        ? i % 2 === 1
+        : r.field === "type"
+          ? v === "image"
+          : r.field === "ext"
+            ? formats[i % 5].toLowerCase() === v
+            : r.field === "tag"
+              ? tags[label[i % 16]].toLowerCase() === v
+              : r.field === "favorite"
+                ? favorite(i) === (v === "true")
+                : ["text", "name"].includes(r.field)
+                  ? titles[i % 16].toLowerCase().includes(v)
+                  : true;
     return r.exclude ? !b : b;
   }
   function matches(r: any) {
@@ -451,6 +453,26 @@ export function preview({
         revision: 1,
       };
     }
+    if (cmd === "color_index")
+      return { state: "", done: 0, total: 0, failed: 0 };
+    if (cmd === "palette_info")
+      return {
+        brightness: 74,
+        saturation: 52,
+        gray: false,
+        colors: [
+          id % 2 ? "#245983" : "#CF8151",
+          "#EAB98D",
+          "#F8E2C2",
+          "#514539",
+          "#5D879E",
+          "#A8C8CA",
+        ].map((hex, i) => ({
+          hex,
+          share: [3450, 2300, 1700, 1150, 900, 500][i],
+        })),
+      };
+    if (cmd === "save_palette" || cmd === "copy_text") return true;
     if (cmd === "page") {
       const matches = (index: number) =>
         match(query.rules, index) &&

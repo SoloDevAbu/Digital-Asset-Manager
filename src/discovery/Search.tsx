@@ -1,3 +1,4 @@
+import { presets } from "../colors/palette";
 import {
   useSyncExternalStore,
   useLayoutEffect,
@@ -127,6 +128,8 @@ export function SearchBox({
         entries.push({ label, hint: "Recent", history: true, value: label });
     const values: Partial<Record<Field, string[]>> = {
       ...choices,
+      color: presets,
+      dominant: presets,
       ext: lib?.formats,
       label: lib?.labels?.map((l) => l[1]),
       rating: ["5", "4", "3", "2", "1", "0"],
@@ -376,6 +379,12 @@ export function Chips({
               })
             }
           >
+            {r.value?.match(/^#[0-9A-F]{6}/i) && (
+              <i
+                className="pig-dot"
+                style={{ background: r.value.slice(0, 7) }}
+              />
+            )}
             <span>{describe(r)}</span>
             <X />
           </button>

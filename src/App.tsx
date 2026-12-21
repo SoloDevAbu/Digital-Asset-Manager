@@ -1,3 +1,5 @@
+import { listen } from "@tauri-apps/api/event";
+import { containsColor } from "./colors/palette";
 import { pending } from "./assets/properties";
 import { Discovery, useSearch } from "./discovery/store";
 import { Editor } from "./discovery/Editor";
@@ -181,6 +183,30 @@ export function App() {
   const pages = useMemo(() => new Pages(session, query), [session, query]);
   const currentPages = useRef(pages);
   currentPages.current = pages;
+  useEffect(() => {
+    if (!session) return;
+    let live = true;
+    const stop = listen<number>("colors-changed", (e) => {
+      if (!live || session !== e.payload) return;
+      window.dispatchEvent(new Event("palette-index"));
+      const current = currentPages.current;
+      const q = current.query;
+      if (
+        containsColor(q.rules) ||
+        /(?:color|dominant|palette|brightness|saturation|grayscale|temperature|indexed):/i.test(
+          q.text,
+        )
+      ) {
+        current.invalidate();
+        picks.clear();
+        refresh((n) => n + 1);
+      }
+    }).catch(() => undefined);
+    return () => {
+      live = false;
+      void stop.then((fn) => fn?.());
+    };
+  }, [session, picks]);
   const cache = useMemo(
     () => new Thumbs(session, prefs.workers, prefs.disk, prefs.memory),
     [session, prefs.workers, prefs.disk, prefs.memory, epoch],

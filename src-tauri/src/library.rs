@@ -78,6 +78,7 @@ pub fn create(parent: &Path, name: &str) -> Result<Library> {
     tx.execute_batch(include_str!("../migrations/003.sql"))?;
     migrate_org(&tx)?;
     crate::discovery::install(&tx)?;
+    tx.execute_batch(include_str!("../migrations/007.sql"))?;
     tx.execute("INSERT INTO libraries VALUES(1,?1,unixepoch())", [name])?;
     tx.commit()?;
     let file = fs::File::create_new(root.join("library.json"))?;
@@ -133,7 +134,7 @@ pub fn open(root: &Path) -> Result<Library> {
     let lock = lock_library(root)?;
     let mut db = writer(root)?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version < 6 {
+    if version < 7 {
         let tx = db.transaction()?;
         if version == 1 {
             tx.execute_batch(include_str!("../migrations/002.sql"))?;
@@ -146,9 +147,10 @@ pub fn open(root: &Path) -> Result<Library> {
         }
         if version < 5 {
             crate::discovery::install(&tx)?;
-        } else {
+        } else if version < 6 {
             tx.execute_batch(include_str!("../migrations/006.sql"))?;
         }
+        tx.execute_batch(include_str!("../migrations/007.sql"))?;
         tx.commit()?;
     }
     crate::storage::recover(root, &db)?;
@@ -180,7 +182,7 @@ pub fn writer(root: &Path) -> Result<Connection> {
     let id: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(
-        id == 1145130289 && matches!(version, 1..=6),
+        id == 1145130289 && matches!(version, 1..=7),
         "Unsupported catalog"
     );
     configure(&db)?;
