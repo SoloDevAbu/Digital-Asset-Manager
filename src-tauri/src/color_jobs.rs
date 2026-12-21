@@ -187,7 +187,10 @@ fn commit(db: &Connection, updates: &[Update]) -> Result<()> {
     if updates.is_empty() {
         return Ok(());
     }
-    let tx = db.unchecked_transaction()?;
+    // Reserve the writer before reading the surviving IDs. In WAL mode a
+    // concurrent import can otherwise invalidate a deferred read snapshot
+    // before its first write (SQLITE_BUSY_SNAPSHOT bypasses busy_timeout).
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
     // Deletions can race a decode. Resolve surviving IDs once per short batch.
     let ids: Vec<_> = updates.iter().map(|u| u.id).collect();
     let current = tx
@@ -252,9 +255,14 @@ pub fn schedule(state: &Shared, app: AppHandle, session: u64, full: bool) {
         if w.session != session {
             return;
         }
-        if w.active && !full {
-            w.again = true;
-            return;
+        if w.active {
+            if !full {
+                w.again = true;
+                return;
+            }
+            if !w.paused {
+                return;
+            }
         }
         w.active = true;
         w.paused = false;
@@ -269,6 +277,13 @@ pub fn schedule(state: &Shared, app: AppHandle, session: u64, full: bool) {
     let state = state.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let result = run(&state, &app, session, serial, full);
+        #[cfg(feature = "bench-ui")]
+        if let Err(error) = &result {
+            let code = error
+                .downcast_ref::<rusqlite::Error>()
+                .and_then(|e| e.sqlite_error_code());
+            eprintln!("Color worker stopped. SQLite status {code:?}");
+        }
         let again = {
             let mut w = state.colors.work.lock().unwrap();
             if w.serial != serial {

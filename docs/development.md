@@ -1,6 +1,6 @@
 # Development and verification
 
-Follow [the architecture map](architecture.md) and open just the linked topics relevant to a change. Keep Phases 1–6 intact. Phase 6.1 concerns tooling only. The remaining sequence is 7 metadata and inspector, 8 color intelligence, 9 duplicates and batch work, 10 fonts, 11 editing, 12 moodboards, 13 browser extensions and integrations, 14 local AI and visual intelligence, 15 multiple libraries, backup and production release.
+Follow [the architecture map](architecture.md) and open just the linked topics relevant to a change. Keep Phases 1–6 intact. Phase 6.1 concerns tooling only. The remaining sequence after Phase 8 is 9 duplicates and batch work, 10 fonts, 11 editing, 12 moodboards, 13 browser extensions and integrations, 14 local AI and visual intelligence, 15 multiple libraries, backup and production release.
 
 ## Work in small verified steps
 
@@ -46,6 +46,8 @@ Keep all previous workloads and acceptance criteria. Follow [baseline](performan
 Keep 100K startup under 2 s, idle CPU below 1%, near-zero idle I/O, idle and browsing RAM under 150 and 300 MB where feasible, scrolling and pan near 60 FPS, selection, tag completion and thumbnail feedback under 50 ms, indexed search and cached preview under 100 ms and common indexed filters under 150 ms.
 
 Use fresh writable libraries outside the checkout. Generate 1K, 10K, 100K and 500K datasets as documented. Each discovery run needs a new destination with both DAM_SEARCH_FIXTURE and DAM_ORG_FIXTURE set to 1 for the large metadata profiles. Never share mutable DBs, sidecars, media leases or caches across trials. Preserve generation, migration, FTS, hashing, recovery and rebuild measurements. Reuse only isolated immutable source sets for matching generator revision, sizes, tool versions and file digests. Regenerate on any change or uncertainty. Keep test workspaces disposable and clean them up when no longer needed.
+
+Run the [color workloads](colors.md) as well. Keep cached palette display below 50 ms and common indexed color searches below 150 ms. Check post-index CPU and memory recovery.
 
 ## CI and future private operation
 
