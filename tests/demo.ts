@@ -79,6 +79,9 @@ export function preview({
   const ratings = new Map<number, number>();
   const favorite = (id: number) => changed.get(id) ?? id % 5 === 0;
   let current = demo;
+  const authored = new Map<number, Record<string, string>>();
+  const custom: any[] = [];
+  let fieldId = 0;
   type Args = {
     request: any;
     action: string;
@@ -161,7 +164,7 @@ export function preview({
       names: ids.slice(0, 4).map((i) => titles[i % 16]),
     };
   }
-  async function invoke(cmd: string, args: Args) {
+  async function invoke(cmd: string, args: Args): Promise<any> {
     if (cmd === "discover") {
       const r = args.request;
       const item = definitions.find((d) => d.id === r.id);
@@ -252,6 +255,60 @@ export function preview({
         k = r.kind,
         s = selected(r);
       const row = entries.find((t) => t.kind === k && t.id === r.id);
+      if (r.action === "markers") return authored.get(r.id)?.notes;
+      if (r.action === "properties") {
+        const values: any = {
+          description: titles[s[0] % 16] + " · Reference series",
+          ...authored.get(s[0]),
+        };
+        if (s.length > 1)
+          for (const k of Object.keys(values))
+            if (s.some((i: number) => authored.get(i)?.[k] !== values[k]))
+              values[k] = null;
+        return {
+          values,
+          fields: custom,
+          membership: await invoke("org_read", {
+            ...args,
+            request: { ...r, action: "summary" },
+          }),
+        };
+      }
+      if (r.action === "property") {
+        for (const i of s) {
+          const values = authored.get(i) || {};
+          if (r.name === "notes") {
+            const list = JSON.parse(values.notes || "[]");
+            const note = {
+              text: r.description,
+              created: 1747403200,
+              modified: 1747403200,
+              mark: r.data.mark,
+            };
+            if (r.remove) list.splice(r.id - 1, 1);
+            else if (r.id) list[r.id - 1] = note;
+            else list.push(note);
+            values.notes = JSON.stringify(list);
+          } else values[r.name] = r.description;
+          authored.set(i, values);
+        }
+        return { ...current };
+      }
+      if (r.action === "field") {
+        if (!r.id) custom.push({ ...r.data, name: r.name, id: ++fieldId });
+        else if (r.remove)
+          custom.splice(
+            custom.findIndex((f) => f.id === r.id),
+            1,
+          );
+        else
+          Object.assign(
+            custom.find((f) => f.id === r.id),
+            r.data,
+            { name: r.name },
+          );
+        return { ...current };
+      }
       if (r.action === "viewed") return 1;
       if (r.action === "browse") {
         const all = entries.filter(
@@ -479,14 +536,27 @@ export function preview({
       return Uint8Array.from(atob(photos[key]), (c) => c.charCodeAt(0)).buffer;
     }
     if (cmd === "detail")
-      return {
-        created: 1747303200,
-        modified: 1747403200,
-        stars: ratings.get(id) ?? 4,
-        tags: [tags[label[id % 16]], "Reference"],
-        description: titles[id % 16] + " · Reference series",
-        source: "",
-      };
+      return [
+        {
+          created: 1747303200,
+          modified: 1747403200,
+          stars: ratings.get(id) ?? 4,
+          tags: [tags[label[id % 16]], "Reference"],
+          description: titles[id % 16] + " · Reference series",
+          source: "",
+        },
+        {
+          fields: custom,
+          membership: await invoke("org_read", {
+            ...args,
+            request: { action: "summary", ids: [id] },
+          }),
+          values: {
+            description: titles[id % 16] + " · Reference series",
+            ...authored.get(id),
+          },
+        },
+      ];
     if (cmd === "update") {
       if (args.stars !== undefined) ratings.set(id, args.stars);
       if (args.favorite !== undefined) {

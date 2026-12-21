@@ -1,6 +1,6 @@
 # Architecture
 
-See [Phase 6 preview](preview.md) for session-scoped media access, lifecycle, budgets and codec licensing. Schema 5 is unchanged. See [Phase 5 discovery](discovery.md) for schema 5, [Phase 4 organization](organization.md) for schema 4, [Phase 3 browsing and selection](browsing.md) for schema 3, [Managed storage, import and preview engine](imports.md) for schema 2 and [Phase 3 performance](phase-three-performance.md) for measurements.
+See [Phase 6 preview](preview.md) for session-scoped media access, lifecycle, budgets and codec licensing. See [Phase 7 metadata](metadata.md) for the inspector, bounded embedded readers, notes, custom fields and schema 6. See [Phase 5 discovery](discovery.md) for schema 5, [Phase 4 organization](organization.md) for schema 4, [Phase 3 browsing and selection](browsing.md) for schema 3, [Managed storage, import and preview engine](imports.md) for schema 2 and [Phase 3 performance](phase-three-performance.md) for measurements.
 
 ## Storage and recovery
 
@@ -8,7 +8,7 @@ Each library contains a versioned library.json, database/catalog.sqlite, origina
 
 Creation reserves a new folder exclusively, initializes the schema in a transaction, then writes the manifest. If interrupted, inspect the partial directory and retry with a new name. Existing folders are never initialization targets. Open validates directories, symlinks, manifest, application ID, writable access and schema version. Only after validating the next catalog does the app replace the active connection. Cancellation keeps the current library. Closing releases the connection and clears the saved path.
 
-The migrations are [001.sql](../src-tauri/migrations/001.sql), [002.sql](../src-tauri/migrations/002.sql) [003.sql](../src-tauri/migrations/003.sql), [004.sql](../src-tauri/migrations/004.sql) and [005.sql](../src-tauri/migrations/005.sql). SQLite uses foreign keys, WAL where supported, normal synchronous mode and a busy timeout. WAL provides transaction recovery. Unknown versions fail closed. Before future upgrades, close the app and copy the complete library including SQLite sidecars. Add one numbered transactional migration per version, advance user_version last, and test the old catalog against the new binary. For damage or failed upgrades, preserve the original, restore a known good copy to a separate directory and open that copy. The app has no scheduled backup or automated repair.
+The migrations are [001.sql](../src-tauri/migrations/001.sql), [002.sql](../src-tauri/migrations/002.sql), [003.sql](../src-tauri/migrations/003.sql), [004.sql](../src-tauri/migrations/004.sql), [005.sql](../src-tauri/migrations/005.sql) and [006.sql](../src-tauri/migrations/006.sql). SQLite uses foreign keys, WAL where supported, normal synchronous mode and a busy timeout. WAL provides transaction recovery. Unknown versions fail closed. Before future upgrades, close the app and copy the complete library including SQLite sidecars. Add one numbered transactional migration per version, advance user_version last, and test the old catalog against the new binary. For damage or failed upgrades, preserve the original, restore a known good copy to a separate directory and open that copy. The app has no scheduled backup or automated repair.
 
 ## Tables and indexes
 

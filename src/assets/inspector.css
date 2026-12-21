@@ -1,0 +1,250 @@
+.inspector-title span {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+}
+.inspector .details {
+  padding-inline: 14px;
+  container-type: inline-size;
+  scrollbar-gutter: stable;
+}
+.details .meta-section {
+  font-size: 12px;
+  border-top: 1px solid var(--line);
+  padding: 0 2px;
+}
+.details .meta-section[open] {
+  padding-bottom: 12px;
+}
+.meta-section > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 620;
+  padding: 11px 0;
+  color: var(--ink);
+  user-select: none;
+}
+.meta-section > summary::-webkit-details-marker {
+  display: none;
+}
+.meta-section > summary svg {
+  height: 14px;
+  width: 14px;
+  color: var(--muted);
+  transform: rotate(-90deg);
+}
+.meta-section[open] > summary svg {
+  transform: none;
+}
+.meta-section > summary:hover,
+.meta-add {
+  color: var(--accent);
+}
+.meta-section .photo {
+  aspect-ratio: 1.52;
+}
+.filename h2 {
+  flex: 1;
+  min-width: 0;
+}
+.meta-section .filename {
+  margin-top: 6px;
+  gap: 0;
+}
+.meta-section .filename button {
+  min-width: 26px;
+}
+.meta-section .filename svg {
+  width: 15px;
+}
+.details .meta-section section {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.meta-section dl {
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: 3px 6px;
+  align-items: baseline;
+}
+.meta-section dt {
+  max-width: 104px;
+}
+.meta-section dd button {
+  font-size: 12px;
+  line-height: 1.45;
+  min-height: 21px;
+  padding: 1px 0 1px 3px;
+  text-align: right;
+  width: 100%;
+  justify-content: flex-end;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.meta-section dd button svg,
+.meta-line > button + button svg {
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+  color: var(--muted);
+}
+.meta-section dd button:is(:hover, :focus-visible) svg,
+.meta-line:is(:hover, :focus-within) > button + button svg {
+  opacity: 1;
+}
+.meta-line {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: 1px 0;
+}
+.meta-line > button:first-child {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  text-align: left;
+  justify-content: stretch;
+  gap: 2px;
+  padding: 5px 4px;
+}
+.meta-line span,
+.property-edit legend,
+.asset-note small {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.meta-line strong {
+  font-weight: 450;
+  white-space: pre-wrap;
+  max-height: 11em;
+  overflow: auto;
+}
+.meta-blank {
+  color: var(--muted);
+}
+.meta-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0;
+}
+.meta-actions > * {
+  min-width: 0;
+}
+.meta-actions button,
+.meta-add {
+  min-height: 26px;
+  padding: 3px 7px;
+  font-size: 12px;
+  gap: 5px;
+  background: var(--soft);
+}
+.meta-actions button svg,
+.meta-add svg {
+  width: 13px;
+  height: 13px;
+}
+.meta-actions .meta-primary {
+  background: var(--violet);
+  color: white;
+}
+.property-edit,
+.meta-pending,
+.asset-note,
+.meta-config {
+  min-width: 0;
+  margin-block: 7px;
+  background: var(--rail);
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.property-edit {
+  font-size: 12px;
+  border-color: var(--accent);
+  padding: 7px;
+}
+.property-edit legend {
+  padding-inline: 4px;
+  color: var(--accent);
+}
+.property-edit label {
+  flex: 1;
+  min-width: 42px;
+}
+.property-edit :is(textarea, input:not([type="checkbox"]), select) {
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border-radius: 5px;
+  padding: 6px;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  margin: 3px 0;
+}
+.property-edit textarea {
+  resize: vertical;
+  min-height: 74px;
+}
+.asset-note p {
+  white-space: pre-wrap;
+  color: var(--text);
+  margin: 6px 0;
+}
+.asset-note small {
+  display: block;
+}
+.mark-canvas {
+  position: relative;
+  background: var(--soft);
+  cursor: crosshair;
+  overflow: hidden;
+}
+.mark-canvas img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.dam-mark {
+  position: absolute;
+  box-sizing: border-box;
+  border: solid #ffcd4d;
+  background: #ffca3933;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px #19100580;
+}
+.dam-mark.point {
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #6229bb;
+}
+.picture .annotation-layer {
+  visibility: visible !important;
+}
+@container (min-width:310px) {
+  .meta-line > button:first-child {
+    grid-template-columns: 37% minmax(0, 1fr);
+    gap: 8px;
+    padding-block: 8px;
+  }
+}
+@container (max-width:185px) {
+  .meta-section dl {
+    display: block;
+  }
+  .meta-section dt {
+    max-width: none;
+  }
+  .meta-section dd button {
+    justify-content: flex-start;
+    text-align: left;
+    margin-bottom: 6px;
+  }
+}

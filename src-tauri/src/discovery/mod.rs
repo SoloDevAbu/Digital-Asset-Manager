@@ -44,6 +44,11 @@ pub enum Field {
     Description,
     Source,
     Extra,
+    Notes,
+    Author,
+    Copyright,
+    License,
+    Custom,
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]

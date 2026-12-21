@@ -95,7 +95,7 @@ impl View {
         self.query.scope == "all"
             && self.query.text.is_empty()
             && self.query.rules.is_none()
-            && !matches!(self.query.order.as_str(), "favorite" | "stars")
+            && !matches!(self.query.order.as_str(), "favorite" | "stars" | "name")
     }
     #[allow(dead_code)]
     pub fn is_history(&self) -> bool {

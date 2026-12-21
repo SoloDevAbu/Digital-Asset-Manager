@@ -95,21 +95,30 @@ export class Pages {
     const page = this.cache.get(index);
     return !!page && this.fresh.has(page);
   }
-  async read(index: number) {
+  async read(index: number): Promise<Page> {
     const cached = this.cache.get(index);
     if (cached && this.fresh.has(cached)) return cached;
     const generation = this.fresh;
     this.requests++;
     const request = ++serial;
+    const snapshot = this.pinned;
     const result = await invoke<Page>("page", {
       session: this.session,
       query: this.query,
       request,
-      snapshot: this.pinned,
+      snapshot,
       start: index * PAGE,
       limit: PAGE,
     });
     if (request === serial && generation === this.fresh) {
+      // A selection can pin the visible rows while an import refresh is in
+      // flight. Never publish the prepended rows under the selected indices.
+      if (
+        snapshot === undefined &&
+        this.pinned !== undefined &&
+        result.total > this.pinned
+      )
+        return this.read(index);
       this.revision = result.revision;
       this.total = result.total;
       this.publishCount(result.total);

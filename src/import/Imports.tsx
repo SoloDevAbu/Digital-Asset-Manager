@@ -30,6 +30,7 @@ export interface Report {
 export const finished = (s: string) => s === "Complete" || s === "Cancelled";
 type Update = [Report, Library | null];
 interface Props {
+  active: { current: boolean };
   session: number;
   workers: number;
   open: boolean;
@@ -40,6 +41,7 @@ interface Props {
   fail: (msg: string) => void;
 }
 export function Imports({
+  active,
   session,
   workers,
   direct,
@@ -58,7 +60,6 @@ export function Imports({
   const started = useRef(0);
   const current = useRef(update);
   current.current = update;
-  const active = useRef(false);
   const done = report && finished(report.stage);
   const processed = report
     ? report.imported + report.duplicates + report.failed

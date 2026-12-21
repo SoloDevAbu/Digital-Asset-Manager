@@ -1,3 +1,5 @@
+import { useRead } from "../organization/store";
+import type { Properties } from "../assets/properties";
 import { useEffect, useId, useState } from "react";
 import {
   ArrowDown,
@@ -34,6 +36,9 @@ function Values({ rule: r, change }: Props) {
     op = r.op || "eq";
   const { lib, call } = useFinder();
   const id = useId();
+  const custom = useRead<Properties>(
+    f === "custom" ? { action: "properties" } : null,
+  );
   const [matches, set] = useState<Suggestions["options"]>([]);
   useEffect(() => {
     if (!["tag", "group", "folder", "collection", "nested"].includes(f)) return;
@@ -77,7 +82,13 @@ function Values({ rule: r, change }: Props) {
         r.id === 0 ? "Deleted reference · choose a replacement" : undefined
       }
       placeholder={isDate(f) ? "YYYY-MM-DD" : values[0] || "Value"}
-      onChange={(e) => change({ ...r, [key]: e.target.value, id: undefined })}
+      onChange={(e) =>
+        change({
+          ...r,
+          [key]: e.target.value,
+          id: f === "custom" ? r.id : undefined,
+        })
+      }
     />
   );
   return (
@@ -95,6 +106,20 @@ function Values({ rule: r, change }: Props) {
           </option>
         ))}
       </select>
+      {f === "custom" && (
+        <select
+          aria-label="Custom field"
+          value={r.id || ""}
+          onChange={(e) => change({ ...r, id: +e.target.value })}
+        >
+          <option value="">Choose field</option>
+          {custom?.fields.map((field) => (
+            <option key={field.id} value={field.id}>
+              {field.name}
+            </option>
+          ))}
+        </select>
+      )}
       <select
         aria-label="Condition operator"
         value={op}
@@ -103,7 +128,7 @@ function Values({ rule: r, change }: Props) {
           change({
             ...r,
             op: next,
-            id: undefined,
+            id: f === "custom" ? r.id : undefined,
             value:
               next === "empty"
                 ? ""

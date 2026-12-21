@@ -35,6 +35,7 @@ export { layout } from "./layout";
 const Quick = lazy(() => import("../preview/Quick"));
 interface Props extends Options {
   liveTotal: number;
+  importing: { current: boolean };
   pages: Pages;
   cache: Thumbs;
   picks: Picks;
@@ -55,6 +56,7 @@ const same = (a: Span[], b: Span[]) =>
 
 export function Grid({
   liveTotal,
+  importing,
   pages,
   prefs: p,
   change,
@@ -280,12 +282,18 @@ export function Grid({
   // Keep the viewport and preview on the same ordering while imports prepend
   // rows. At the top, retain it until the user releases the selection or
   // explicitly asks for the new assets.
-  const fromPreview = useRef(false);
+  const holdSelection = useRef(false);
+  // A new pick during import must stay attached to the clicked row even
+  // if a progress event arrives before the user presses Space.
+  useLayoutEffect(() => {
+    if (importing.current && pick.count) holdSelection.current = true;
+  }, [importing, pick]);
   useLayoutEffect(() => {
     if (!pinned || !ready) return;
-    if (preview) fromPreview.current = true;
-    else if (!pick.count || liveTotal === total) fromPreview.current = false;
-    if ((preview || fromPreview.current || scroll > 0) && total > 0)
+    if (preview) holdSelection.current = true;
+    else if (!pick.count || (!importing.current && liveTotal === total))
+      holdSelection.current = false;
+    if ((preview || holdSelection.current || scroll > 0) && total > 0)
       pages.pinned ??= total;
     else if (pages.pinned !== undefined) {
       const changed = liveTotal > pages.pinned;
@@ -305,7 +313,8 @@ export function Grid({
     pinned,
     revision,
     preview,
-    !!pick.count,
+    pick,
+    importing,
   ]);
 
   const wanted = new Set<number>();
@@ -709,7 +718,7 @@ export function Grid({
           <button
             className="new-items"
             onClick={() => {
-              fromPreview.current = false;
+              holdSelection.current = false;
               pages.invalidate();
               picks.clear();
               setPosition(0);

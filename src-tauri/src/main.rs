@@ -5,6 +5,7 @@
 mod catalog;
 mod discover_commands;
 mod discovery;
+mod embedded;
 mod import;
 mod library;
 mod manage;
@@ -33,6 +34,8 @@ use tauri::{AppHandle, Manager};
 #[derive(Default)]
 struct State {
     viewer: preview::Manager,
+    inspector: embedded::Manager,
+    drafting: std::sync::atomic::AtomicBool,
     organizing: std::sync::atomic::AtomicBool,
     cancel_edit: Arc<std::sync::atomic::AtomicBool>,
     active: Mutex<Option<Library>>,
@@ -155,6 +158,7 @@ async fn library_action(
         }
         state.session.store(session, SeqCst);
         state.viewer.clear();
+        state.inspector.clear();
         state.latest.store(0, SeqCst);
         *state.retry.lock().unwrap() = None;
         state.dropped.lock().unwrap().clear();
@@ -218,8 +222,20 @@ async fn page(
 }
 
 #[tauri::command]
-async fn detail(state: tauri::State<'_, Shared>, session: u64, id: i64) -> Reply<Detail> {
-    job(&state, move |s| s.with(session, |lib| lib.detail(id))).await
+async fn detail(
+    state: tauri::State<'_, Shared>,
+    session: u64,
+    id: i64,
+) -> Reply<(Detail, serde_json::Value)> {
+    job(&state, move |s| {
+        s.with(session, |lib| {
+            let tx = lib.db.unchecked_transaction()?;
+            let result = (lib.detail(id)?, organization::properties(&tx, &[id])?);
+            tx.commit()?;
+            Ok(result)
+        })
+    })
+    .await
 }
 #[tauri::command]
 async fn update(
@@ -343,6 +359,12 @@ fn finish_smoke(app: AppHandle, report: String) {
     app.exit(0);
 }
 
+#[tauri::command]
+fn metadata_pending(state: tauri::State<'_, Shared>, session: u64, dirty: bool) {
+    if session == state.session.load(SeqCst) {
+        state.drafting.store(dirty, SeqCst);
+    }
+}
 fn main() {
     let builder = tauri::Builder::default()
         .manage(Arc::new(State::default()))
@@ -421,6 +443,10 @@ fn main() {
             library_action,
             page,
             detail,
+            metadata_pending,
+            embedded::technical,
+            embedded::cancel_technical,
+            embedded::copy_text,
             update,
             thumbnail,
             trim_cache,

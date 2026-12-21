@@ -133,7 +133,7 @@ pub fn open(root: &Path) -> Result<Library> {
     let lock = lock_library(root)?;
     let mut db = writer(root)?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version < 5 {
+    if version < 6 {
         let tx = db.transaction()?;
         if version == 1 {
             tx.execute_batch(include_str!("../migrations/002.sql"))?;
@@ -144,7 +144,11 @@ pub fn open(root: &Path) -> Result<Library> {
         if version < 4 {
             migrate_org(&tx)?;
         }
-        crate::discovery::install(&tx)?;
+        if version < 5 {
+            crate::discovery::install(&tx)?;
+        } else {
+            tx.execute_batch(include_str!("../migrations/006.sql"))?;
+        }
         tx.commit()?;
     }
     crate::storage::recover(root, &db)?;
@@ -176,7 +180,7 @@ pub fn writer(root: &Path) -> Result<Connection> {
     let id: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(
-        id == 1145130289 && matches!(version, 1..=5),
+        id == 1145130289 && matches!(version, 1..=6),
         "Unsupported catalog"
     );
     configure(&db)?;

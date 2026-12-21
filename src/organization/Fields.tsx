@@ -2,18 +2,10 @@ import { useState } from "react";
 import { Folder, Layers, Plus, Heart, Star, X } from "lucide-react";
 import { usePick } from "../library/selection";
 import { count, size } from "../library/types";
-import {
-  useOrg,
-  selection,
-  useRead,
-  labelRows,
-  useRows,
-  assignment,
-  type Entry,
-} from "./store";
+import { useOrg, labelRows, useRows, assignment, type Entry } from "./store";
 import { Picker } from "./Tree";
 type Membership = Entry & { n: number };
-type Summary = {
+export type Summary = {
   count: number;
   bytes: number;
   folder: number;
@@ -125,16 +117,12 @@ function TagInput() {
   );
 }
 
-export function Fields() {
+export function Fields({ summary: s }: { summary?: Summary }) {
   const org = useOrg(),
     { lib, picks, go, edit } = org;
   const pick = usePick(picks);
   const multi = pick.count > 1;
   const [picker, set] = useState<"folder" | "collection">();
-  const s = useRead<Summary>(
-    pick.count ? { action: "summary", ...selection(org) } : null,
-    multi ? 110 : 0,
-  );
   function chips(kind: "tag" | "collection") {
     const entries = s?.[kind] || [];
     return (
@@ -227,7 +215,6 @@ export function Fields() {
         </>
       )}
       <section>
-        <h3>Organization</h3>
         <div className="org-line">
           <button
             className="org-link"

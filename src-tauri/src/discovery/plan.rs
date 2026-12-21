@@ -142,7 +142,9 @@ impl Builder<'_> {
         }
         ensure!(
             r.children.is_empty()
-                && (r.id.is_none() || relation(field).is_some() && r.op == Op::Eq),
+                && (r.id.is_none()
+                    || field == Custom
+                    || relation(field).is_some() && r.op == Op::Eq),
             "Invalid rule structure"
         );
         ensure!(
@@ -174,6 +176,22 @@ impl Builder<'_> {
                     format!("id IN (SELECT asset FROM {t} WHERE {t} MATCH ?
                         UNION ALL SELECT a.id FROM places p CROSS JOIN assets a ON a.folder=p.ref WHERE places MATCH ? AND p.kind='folder'
                         UNION ALL SELECT m.asset FROM places p CROSS JOIN asset_collections m ON m.collection=p.ref WHERE places MATCH ? AND p.kind='collection')")
+                }
+            }
+            Notes | Author | Copyright | License | Custom => {
+                let key = match field {
+                    Custom => format!(
+                        "c{}",
+                        r.id.filter(|n| *n > 0).context("Choose a custom field")?
+                    ),
+                    _ => format!("{field:?}").to_lowercase(),
+                };
+                self.put(key);
+                if r.op == Op::Empty {
+                    "id NOT IN (SELECT asset FROM properties WHERE key=?)".into()
+                } else {
+                    let pred = self.pattern("searchable", v, r.op)?;
+                    format!("id IN (SELECT asset FROM properties WHERE key=? AND {pred})")
                 }
             }
             Name | Description | Source | Extra => {

@@ -2,6 +2,7 @@ use super::*;
 
 pub fn install(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("../../migrations/005.sql"))?;
+    db.execute_batch(include_str!("../../migrations/006.sql"))?;
     flush(db)
 }
 pub fn flush(db: &Connection) -> Result<()> {
@@ -19,7 +20,7 @@ pub fn flush(db: &Connection) -> Result<()> {
         ("search","SELECT p.pos+1 FROM discovery_dirty d CROSS JOIN positions p ON p.asset=d.id AND p.ordering='added' WHERE d.kind='metadata'"),
         ("archived","SELECT id FROM discovery_dirty WHERE kind='metadata'")
     ] {
-        db.execute_batch(&format!("UPDATE {table} SET description=(SELECT concat_ws(' ',m.description,m.source,m.extra) FROM metadata m WHERE m.asset={table}.asset) WHERE rowid IN ({keys});"))?;
+        db.execute_batch(&format!("UPDATE {table} SET description=concat_ws(' ',(SELECT concat_ws(' ',m.description,m.source,m.extra) FROM metadata m WHERE m.asset={table}.asset),(SELECT group_concat(searchable,' ') FROM properties WHERE asset={table}.asset)) WHERE rowid IN ({keys});"))?;
     }
     db.execute("DELETE FROM discovery_dirty", [])?;
     Ok(())
@@ -57,12 +58,12 @@ pub(super) fn rebuild(db: &Connection) -> Result<()> {
     INSERT INTO places(rowid,name,kind,ref) SELECT -id,name,'collection',id FROM collections;
     INSERT INTO search(rowid,name,tags,description,asset)
     SELECT p.pos+1,a.name,(SELECT group_concat(t.name,' ') FROM asset_tags x JOIN tags t ON t.id=x.tag WHERE x.asset=a.id),
-      concat_ws(' ',m.description,m.source,m.extra),a.id
+      concat_ws(' ',m.description,m.source,m.extra,(SELECT group_concat(searchable,' ') FROM properties WHERE asset=a.id)),a.id
     FROM positions p CROSS JOIN assets a ON a.id=p.asset LEFT JOIN metadata m ON m.asset=a.id
     WHERE p.ordering='added' AND a.trashed=0 ORDER BY p.pos;
     INSERT INTO archived(rowid,name,tags,description,asset,pos)
     SELECT a.id,a.name,(SELECT group_concat(t.name,' ') FROM asset_tags x JOIN tags t ON t.id=x.tag WHERE x.asset=a.id),
-      concat_ws(' ',m.description,m.source,m.extra),a.id,coalesce(p.pos,-a.id-1)
+      concat_ws(' ',m.description,m.source,m.extra,(SELECT group_concat(searchable,' ') FROM properties WHERE asset=a.id)),a.id,coalesce(p.pos,-a.id-1)
     FROM assets a LEFT JOIN metadata m ON m.asset=a.id LEFT JOIN old_positions p ON p.id=a.id WHERE a.trashed=1;
     DROP TABLE old_positions;
     DELETE FROM discovery_dirty;

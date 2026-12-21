@@ -502,6 +502,20 @@
       await wait(".identity code");
       await (await wait(".details img")).decode();
       const digest = find(".identity code").textContent;
+      const source = [
+        ...document.querySelectorAll(".meta-section summary"),
+      ].find((el) => el.textContent.includes("Source and licensing"));
+      source.click();
+      (await wait('[aria-label="Edit Author or creator"]')).click();
+      enter(await wait('input[aria-label="Author or creator"]'), "Studio");
+      (await wait(".property-edit .meta-primary")).click();
+      await wait('[aria-label="Copy Author or creator"]');
+      const tech = [...document.querySelectorAll(".meta-section summary")].find(
+        (el) => el.textContent.includes("Technical metadata"),
+      );
+      tech.click();
+      await wait('[aria-label="Copy Pixel format"]');
+      tech.click();
       await organizationCheck();
       await searchCheck();
       for (const mode of ["Masonry", "List", "Gallery", "Grid"]) {
@@ -594,6 +608,24 @@
       );
       return;
     }
+    await mark("inspector-switches");
+    const inspector = [];
+    for (let i = 0; i < 64; i++) {
+      const tile = find('[data-index="' + (i % 8) + '"]');
+      const before = performance.now();
+      tile.click();
+      while (
+        find(".details[data-loaded] .filename h2")?.textContent !== tile.title
+      ) {
+        if (performance.now() - before > 4000)
+          throw Error("Inspector did not follow selection");
+        await sleep(2);
+      }
+      inspector.push(performance.now() - before);
+    }
+    const median = (xs) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    await mark("inspector-recovery");
+    await sleep(4000);
     await mark("browse");
     const durations = [];
     const jumps = [];
@@ -643,6 +675,8 @@
     await send(
       JSON.stringify({
         selection,
+        firstInspectorMs: median(inspector.slice(1, 8)),
+        repeatedInspectorMs: median(inspector.slice(8)),
         fps: 1000 / avg(durations),
         p95: durations[Math.floor(0.95 * durations.length)],
         jump: avg(jumps),
