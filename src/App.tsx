@@ -117,6 +117,7 @@ export function App() {
   const [dialog, setDialog] = useState("");
   const search = useRef<HTMLInputElement>(null);
 
+  const importing = useMemo(() => ({ current: false }), [lib?.session]);
   const picks = useMemo(() => new Picks(), [lib?.session]);
   const finder = useSearch(lib, picks.clear, fail);
   const { options, history, filter, go } = finder;
@@ -589,6 +590,7 @@ export function App() {
                   <Grid
                     restore={finder.scroll}
                     liveTotal={lib.counts.all}
+                    importing={importing}
                     picks={picks}
                     prefs={prefs}
                     change={change}
@@ -659,6 +661,7 @@ export function App() {
                 act={manage}
               />
               <Imports
+                active={importing}
                 key={session}
                 session={session}
                 workers={prefs.workers}

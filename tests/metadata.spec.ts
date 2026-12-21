@@ -125,3 +125,51 @@ test("warm selections reuse the current revision and edits invalidate it", async
   await expect(description).toContainText("Wave study");
   expect(await reads()).toBeGreaterThan(2);
 });
+
+test("a background import between a pick and Space preserves the inspector target", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    api.transformCallback = () => 1;
+    api.invoke = async (cmd: string, args: any) => {
+      if (cmd !== "start_import") return invoke(cmd, args);
+      const lib = await invoke("library_action", { action: "restore" });
+      return new Promise((resolve) => {
+        api.finishImport = () =>
+          resolve([
+            {
+              stage: "Complete",
+              discovered: 32,
+              imported: 32,
+              duplicates: 0,
+              failed: 0,
+              errors: [],
+              matches: [],
+              scanned: true,
+            },
+            { ...lib, counts: { ...lib.counts, all: lib.counts.all + 32 } },
+          ]);
+      });
+    };
+  });
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.locator(".import-options button").first().click();
+  await expect(page.locator(".transfer")).toBeVisible();
+  const tile = page.locator('[data-index="1"]');
+  await tile.click();
+  await page.evaluate(() => (window as any).__TAURI_INTERNALS__.finishImport());
+  await expect(page.locator(".new-items")).toContainText("32 new");
+  await page.keyboard.press("Space");
+  await expect(page.locator(".pv-name strong")).toHaveText("Pacific Tide.png");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".pv-name strong")).toHaveText("Forma Chair.webp");
+  await page.keyboard.press("Escape");
+  await expect(tile).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".details .filename h2")).toHaveText(
+    "Pacific Tide.png",
+  );
+  await page.locator(".new-items").click();
+  await expect(page.locator(".new-items")).toHaveCount(0);
+});
