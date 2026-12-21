@@ -30,6 +30,8 @@ quick-xml = "0.42.0"
 quantette = {version = "0.6", default-features = false, features = ["std"] }
 palette = {version = "0.7.7", default-features = false, features = ["std"] }
 moxcms = "0.8.2"
+image_hasher = "4.0.1"
+regex = "1"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

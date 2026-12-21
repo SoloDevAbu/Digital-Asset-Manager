@@ -50,7 +50,9 @@ pub(super) fn assign(
                     let name = named(raw)?;
                     ensure!(keys.len() < 64, "Paste up to 64 tags");
                     let key = name.to_lowercase();
-                    db.execute("INSERT INTO tags(name,normalized) VALUES(?,?) ON CONFLICT(normalized) DO NOTHING",params![name,key])?;
+                    if !r.remove {
+                        db.execute("INSERT INTO tags(name,normalized) VALUES(?,?) ON CONFLICT(normalized) DO NOTHING",params![name,key])?;
+                    }
                     keys.push(db.query_row(
                         "SELECT id FROM tags WHERE normalized=?",
                         [key],
@@ -97,6 +99,10 @@ pub(super) fn assign(
         let data = serde_json::to_string(batch)?;
         let valid:usize=db.query_row("SELECT count(*) FROM json_each(?) j CROSS JOIN assets a ON a.id=j.value WHERE a.trashed=0",[&data],|row|row.get(0))?;
         ensure!(valid == batch.len(), "Selection contains removed assets");
+        if r.kind == "tag" && r.mode == "replace" {
+            ensure!(!r.remove, "Choose replace or remove");
+            n+=db.execute("INSERT INTO deltas SELECT ?,asset,tag,1,0 FROM json_each(?) j CROSS JOIN asset_tags t ON t.asset=j.value WHERE tag NOT IN (SELECT value FROM json_each(?))",params![edit,data,serde_json::to_string(&keys)?])?;
+        }
         for &key in &keys {
             n += insert.execute(params![edit, key, value, data])?;
             ensure!(n <= 1_000_000, "Apply fewer changes at once");

@@ -51,7 +51,7 @@ impl Control {
         }
         self.wake.notify_all();
     }
-    fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         let guard = self.paused.lock().unwrap();
         drop(
             self.wake

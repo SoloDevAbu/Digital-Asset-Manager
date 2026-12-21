@@ -158,10 +158,30 @@
     const hex = find(".pig-panel b").textContent;
     section().click();
     const latency = await results("color:" + hex);
+    await mark("duplicate-review");
+    const grouping = performance.now();
+    find('[aria-label="Duplicate review"]').click();
+    await wait(".bt-metrics");
+    find(".bt-tabs button:last-child").click();
+    await wait(".bt-result .bt-next");
+    const groupedMs = performance.now() - grouping;
+    const reviewFrames = [];
+    for (let i = 0; i < 120; i++) {
+      const before = performance.now();
+      find(".bt-list").scrollTop += 120;
+      await frame();
+      if (document.querySelectorAll(".bt-result").length > 10)
+        throw Error("Unbounded pair list");
+      reviewFrames.push(performance.now() - before);
+    }
+    await wait(".bt-result .bt-next");
+    find('.dialog [aria-label="Dismiss"]').click();
     await mark("color-recovery");
     await sleep(10000);
     await send(
       JSON.stringify({
+        groupedMs,
+        review: summary(reviewFrames),
         picker: summary(moves),
         cached: summary(cached),
         frames: summary(ticks),
@@ -616,6 +636,21 @@
       (await wait(".pig-swatches button")).click();
       await wait(".pig-values button");
       palette.click();
+      find('[aria-label="Batch operations"]').click();
+      const pattern = await wait(".bt-form input");
+      enter(pattern, "Review-{n}");
+      await wait(".bt-bottom button:enabled");
+      if (!find(".bt-scroll").textContent.includes("Review-001"))
+        throw Error("Rename preview did not resolve");
+      find('.dialog [aria-label="Dismiss"]').click();
+      await wait('body:not(:has(.dialog)) [aria-label="Duplicate review"]');
+      find('[aria-label="Duplicate review"]').click();
+      await wait(".bt-metrics");
+      find(".bt-tabs button:last-child").click();
+      await wait('.bt-tabs button:last-child[aria-pressed="true"]:enabled');
+      await wait(".bt-metrics");
+      find('.dialog [aria-label="Dismiss"]').click();
+      await wait("body:not(:has(.dialog)) .grid-scroll");
       await organizationCheck();
       await searchCheck();
       for (const mode of ["Masonry", "List", "Gallery", "Grid"]) {

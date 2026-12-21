@@ -15,6 +15,8 @@ mod media;
 mod operations;
 mod organization;
 mod preview;
+mod review;
+mod similar;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -35,6 +37,7 @@ use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
 struct State {
+    review: Mutex<review::Results>,
     colors: color_jobs::Manager,
     viewer: preview::Manager,
     inspector: embedded::Manager,
@@ -163,6 +166,7 @@ async fn library_action(
         state.viewer.clear();
         state.inspector.clear();
         state.colors.reset(session);
+        *state.review.lock().unwrap() = review::Results::default();
         state.latest.store(0, SeqCst);
         *state.retry.lock().unwrap() = None;
         state.dropped.lock().unwrap().clear();
@@ -472,6 +476,8 @@ fn main() {
             organization::org_read,
             organization::organize,
             organization::cancel_edit,
+            review::review_assets,
+            organization::export::export_assets,
             operations::start_import,
             operations::control_import,
             operations::manage_assets,

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  Layers,
   Heart,
   HeartOff,
   Trash2,
@@ -15,6 +16,7 @@ import { Modal } from "../shell/Settings";
 import type { Selection } from "../library/types";
 
 export function SelectionBar({
+  openBatch,
   selected,
   amount = selected.size,
   trash,
@@ -22,6 +24,7 @@ export function SelectionBar({
   clear,
   act,
 }: {
+  openBatch?: () => void;
   amount?: number;
   selected: Map<number, Selection>;
   trash: boolean;
@@ -78,6 +81,15 @@ export function SelectionBar({
           )}
           {!trashed ? (
             <>
+              {openBatch && (
+                <Icon
+                  icon={Layers}
+                  label="Batch operations"
+                  onClick={openBatch}
+                >
+                  Batch
+                </Icon>
+              )}
               <Icon
                 label={allStars ? "Remove favorites" : "Add favorites"}
                 icon={Heart}

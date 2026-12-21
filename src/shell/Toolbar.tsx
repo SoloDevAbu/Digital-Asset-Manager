@@ -3,6 +3,7 @@ import { SearchBox } from "../discovery/Search";
 import { useFinder } from "../discovery/store";
 import { type RefObject } from "react";
 import {
+  CopyCheck,
   ArrowUp,
   ArrowDown,
   Layers3,
@@ -87,6 +88,13 @@ export function Toolbar({
         <SearchBox key={lib?.session} input={search} />
         {lib && (
           <ColorSearch key={"colors-" + lib.session} session={lib.session} />
+        )}
+        {lib && (
+          <Icon
+            label="Duplicate review"
+            icon={CopyCheck}
+            onClick={() => settings("duplicates")}
+          />
         )}
         <Icon
           label="Import"
