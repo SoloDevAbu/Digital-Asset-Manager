@@ -43,13 +43,13 @@ pub fn event(window: &Window, event: &WindowEvent) {
         _ => (),
     }
 }
-struct Lease<'a>(&'a State);
+pub(crate) struct Lease<'a>(&'a State);
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
         self.0.task.lock().unwrap().take();
     }
 }
-fn reserve(s: &State, session: u64, ctrl: Arc<Control>) -> Result<(PathBuf, Lease<'_>)> {
+pub(crate) fn reserve(s: &State, session: u64, ctrl: Arc<Control>) -> Result<(PathBuf, Lease<'_>)> {
     s.with(session, |lib| {
         ensure!(!s.organizing.load(SeqCst), "Finish the current edit first");
         let mut lock = s.task.lock().unwrap();
@@ -118,6 +118,17 @@ pub async fn start_import(
             let _ = progress.send(serde_json::json!([report, info]));
         })?;
         *s.retry.lock().unwrap() = report.retry.take();
+        if !report.matches.is_empty(){
+          s.with(session,|lib|{
+            let tx=lib.db.transaction()?;
+            for (name,id) in &report.matches{
+                tx.execute("INSERT INTO prevented(asset,filename,checked) SELECT asset,?,unixepoch() FROM managed WHERE asset=?",rusqlite::params![name,id])?;
+            }
+            tx.execute("DELETE FROM prevented WHERE id<=(SELECT id FROM prevented ORDER BY id DESC LIMIT 1 OFFSET 1000)",[])?;
+            tx.commit()?;
+            Ok(())
+          })?;
+        }
         let info = s.with(session, |lib| lib.info(session))?;
         Ok(Some((report, info)))
     })

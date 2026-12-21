@@ -93,10 +93,11 @@ struct Input {
     hash: String,
     ext: String,
     stored: String,
+    print: Option<(String, i64)>,
     cached: Option<(String, i64)>,
 }
 fn inputs(db: &Connection, ids: &[i64]) -> Result<Vec<Input>> {
-    let mut stmt=db.prepare_cached("SELECT m.asset,m.digest,m.ext,a.path,c.stamp,c.version FROM json_each(?) j CROSS JOIN managed m ON m.asset=j.value JOIN assets a ON a.id=m.asset LEFT JOIN color_analysis c ON c.asset=m.asset WHERE m.mime LIKE 'image/%'")?;
+    let mut stmt=db.prepare_cached("SELECT m.asset,m.digest,m.ext,a.path,c.stamp,c.version,f.stamp,f.version FROM json_each(?) j CROSS JOIN managed m ON m.asset=j.value JOIN assets a ON a.id=m.asset LEFT JOIN color_analysis c ON c.asset=m.asset LEFT JOIN fingerprints f ON f.asset=m.asset WHERE m.mime LIKE 'image/%'")?;
     let result = stmt
         .query_map([serde_json::to_string(ids)?], |r| {
             Ok(Input {
@@ -104,6 +105,7 @@ fn inputs(db: &Connection, ids: &[i64]) -> Result<Vec<Input>> {
                 hash: r.get(1)?,
                 ext: r.get(2)?,
                 stored: r.get(3)?,
+                print: r.get::<_, Option<String>>(6)?.zip(r.get(7)?),
                 cached: r.get::<_, Option<String>>(4)?.zip(r.get(5)?),
             })
         })?
@@ -128,6 +130,7 @@ fn source(root: &Path, input: &Input) -> Result<(PathBuf, String)> {
 struct Update {
     id: i64,
     stamp: String,
+    fingerprint: Option<(Vec<u8>, u32)>,
     analysis: Option<color::Analysis>,
 }
 fn compute(s: &State, session: u64, root: &Path, item: &Input, refresh: bool) -> Option<Update> {
@@ -145,6 +148,10 @@ fn compute(s: &State, session: u64, root: &Path, item: &Input, refresh: bool) ->
     let Ok((path, stamp)) = source(root, item) else {
         if !refresh
             && item
+                .print
+                .as_ref()
+                .is_some_and(|(s, v)| s == "missing" && *v == crate::similar::VERSION)
+            && item
                 .cached
                 .as_ref()
                 .is_some_and(|(st, v)| st == "missing" && *v == -color::VERSION)
@@ -155,9 +162,14 @@ fn compute(s: &State, session: u64, root: &Path, item: &Input, refresh: bool) ->
             id,
             stamp: "missing".into(),
             analysis: None,
+            fingerprint: None,
         });
     };
     if !refresh
+        && item
+            .print
+            .as_ref()
+            .is_some_and(|(s, v)| s == &stamp && *v == crate::similar::VERSION)
         && item
             .cached
             .as_ref()
@@ -168,19 +180,21 @@ fn compute(s: &State, session: u64, root: &Path, item: &Input, refresh: bool) ->
     let cached = visible
         .filter(|v| v.1 == stamp && !refresh)
         .and_then(|v| v.2);
-    let analysis = std::panic::catch_unwind(|| {
+    let (analysis, fingerprint) = std::panic::catch_unwind(|| {
         let sample = match cached {
             Some(img) => img,
             None => media::sample(&path)?,
         };
-        color::analyze(&sample)
+        Ok::<_, anyhow::Error>((color::analyze(&sample).ok(), crate::similar::hash(&sample)))
     })
     .ok()
-    .and_then(Result::ok);
+    .and_then(Result::ok)
+    .unwrap_or_default();
     Some(Update {
         id,
         stamp,
         analysis,
+        fingerprint,
     })
 }
 fn commit(db: &Connection, updates: &[Update]) -> Result<()> {
@@ -202,6 +216,14 @@ fn commit(db: &Connection, updates: &[Update]) -> Result<()> {
     for u in updates {
         if current.contains(&u.id) {
             color::store(&tx, u.id, &u.stamp, u.analysis.as_ref())?;
+            tx.prepare_cached("INSERT OR REPLACE INTO fingerprints VALUES(?,?,?,?,?)")?
+                .execute(rusqlite::params![
+                    u.id,
+                    crate::similar::VERSION,
+                    u.stamp,
+                    u.fingerprint.as_ref().map(|v| &v.0),
+                    u.fingerprint.as_ref().map(|v| v.1)
+                ])?;
         }
     }
     tx.execute(
@@ -564,6 +586,7 @@ mod tests {
         let original = source(&lib.root, &item)?.0;
         let update = analyze()?.unwrap();
         assert!(update.analysis.is_some());
+        assert!(update.fingerprint.is_some());
         // Simulate interruption before commit.
         assert!(db.prepare("SELECT asset FROM color_queue")?.exists([])?);
         commit(db, &[analyze()?.unwrap()])?;
@@ -573,6 +596,9 @@ mod tests {
         assert_eq!(std::fs::read(file)?, photo);
         assert_eq!(std::fs::read(&original)?, photo);
         assert_eq!(input()?.hash, item.hash);
+        db.execute("UPDATE fingerprints SET version=0", [])?;
+        assert!(analyze()?.is_some());
+        commit(db, &[analyze()?.unwrap()])?;
         db.execute("UPDATE color_analysis SET version=0", [])?;
         assert!(analyze()?.is_some());
         std::fs::write(&original, "truncated")?;

@@ -167,6 +167,53 @@ export function preview({
     };
   }
   async function invoke(cmd: string, args: Args): Promise<any> {
+    if (cmd === "review_assets") {
+      const { action, start = 0 } = args.request;
+      const photo = (i: number, alt = false) => ({
+        id: i + (alt ? 16 : 0),
+        name: titles[i] + (alt ? " – web.jpg" : ".jpg"),
+        original: titles[i] + ".jpg",
+        preview: i,
+        width: alt ? 1440 : 3840,
+        height: alt ? 960 : 2560,
+        bytes: alt ? 702192 : 4125890,
+        format: "JPG",
+        path: "originals/a" + i + "/studio" + i + ".jpg",
+        added: 1723315200,
+        modified: alt ? 1727134200 : 1723315200,
+        stars: alt ? 0 : 5,
+      });
+      if (action === "recent")
+        return {
+          total: 1,
+          rows: [
+            {
+              left: photo(0),
+              source: "Solstice Arches copy.jpg",
+              status: "Prevented on import",
+            },
+          ],
+        };
+      if (action === "compare" || action === "page")
+        return {
+          indexed: total,
+          total: 125000,
+          start,
+          rows: Array.from({ length: 40 }, (_, k) => {
+            const i = (k + start) % 16;
+            return {
+              left: photo(i),
+              right: photo(i, true),
+              group: 2,
+              distance: (i % 6) + 2,
+            };
+          }),
+        };
+      if (action === "confirm") return { bytes: 702192 };
+      return null;
+    }
+    if (cmd === "export_assets")
+      return { written: selected(args.request).length, failed: [], skipped: 0 };
     if (cmd === "discover") {
       const r = args.request;
       const item = definitions.find((d) => d.id === r.id);
@@ -257,6 +304,29 @@ export function preview({
         k = r.kind,
         s = selected(r);
       const row = entries.find((t) => t.kind === k && t.id === r.id);
+      if (r.action === "plan") {
+        const p = r.data;
+        return {
+          count: s.length,
+          invalid: 0,
+          changed: p.prefix || p.template !== "{name}" ? s.length : 0,
+          conflicts: 0,
+          revision: 1,
+          rows: s.slice(0, 60).map((id: number, i: number) => {
+            const name = titles[id % 16];
+            return [
+              name + ".jpg",
+              p.prefix +
+                p.template
+                  .replace("{name}", name)
+                  .replace("{n}", String(i + p.first).padStart(p.pad, "0")) +
+                p.suffix +
+                ".jpg",
+              null,
+            ];
+          }),
+        };
+      }
       if (r.action === "markers") return authored.get(r.id)?.notes;
       if (r.action === "properties") {
         const values: any = {

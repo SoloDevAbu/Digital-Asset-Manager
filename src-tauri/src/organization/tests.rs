@@ -629,3 +629,149 @@ fn metadata_large_atomic_selection() -> Result<()> {
     assert!(!lib.db.prepare("SELECT 1 FROM properties")?.exists([])?);
     Ok(())
 }
+
+#[test]
+fn batch_names_tags_notes_and_replay() -> Result<()> {
+    let (_dir, mut lib) = fixture(3)?;
+    lib.db
+        .execute("UPDATE assets SET name='Clip 1.JPG' WHERE id=1", [])?;
+    let rename = json!({"action":"batchRename","data":{"template":"{name}-{n}-{date}-{width}x{height}-{format}","find":"Clip \\d","regex":true,"replace":"shot","prefix":"new-","suffix":"!","pad":3,"first":1,"case":"upper"}});
+    apply(&mut lib, rename, &[1, 2])?;
+    let names = |lib: &library::Library| metadata::read(&lib.db, &[1]);
+    assert_eq!(
+        names(&lib)?["values"]["name"],
+        "NEW-SHOT-001-1970-01-12-200X300-JPG!.JPG"
+    );
+    assert_eq!(names(&lib)?["values"]["original"], "Clip 1.JPG");
+    apply(&mut lib, json!({"action":"undo"}), &[])?;
+    assert_eq!(names(&lib)?["values"]["name"], "Clip 1.JPG");
+    apply(&mut lib, json!({"action":"redo"}), &[])?;
+    assert!(apply(
+        &mut lib,
+        json!({"action":"batchRename","expected":0,"data":{"template":"{n}"}}),
+        &[1, 2]
+    )
+    .is_err());
+    for name in ["same", "../escape", "CON", "trailing."] {
+        assert!(apply(
+            &mut lib,
+            json!({"action":"batchRename","data":{"template":name}}),
+            &[2, 3]
+        )
+        .is_err());
+    }
+    apply(
+        &mut lib,
+        json!({"action":"assign","kind":"tag","name":"one,two"}),
+        &[1, 2],
+    )?;
+    apply(
+        &mut lib,
+        json!({"action":"assign","kind":"tag","name":"two,three","mode":"replace"}),
+        &[1, 2],
+    )?;
+    assert_eq!(lib.detail(1)?.tags, ["three", "two"]);
+    apply(&mut lib, json!({"action":"undo"}), &[])?;
+    assert_eq!(lib.detail(2)?.tags, ["one", "two"]);
+    for text in ["first", "second"] {
+        apply(
+            &mut lib,
+            json!({"action":"property","name":"notes","mode":"append","description":text}),
+            &[1, 2],
+        )?;
+    }
+    assert_eq!(
+        serde_json::from_str::<Value>(names(&lib)?["values"]["notes"].as_str().unwrap())?[1]
+            ["text"],
+        "second"
+    );
+    Ok(())
+}
+#[test]
+#[ignore = "release batch and duplicate benchmark"]
+fn batch_benchmark() -> Result<()> {
+    use crate::similar;
+    let start = Instant::now();
+    let mut seed = 0x82D274EF261971A7u64;
+    let mut rand = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut checksum = 0;
+    for i in 0..10000 {
+        let img = image::RgbaImage::from_fn(64, 64, |x, y| {
+            let v = rand() as u8;
+            image::Rgba([(x * 4 + i) as u8, (y * 4 + i / 10) as u8, v, 255])
+        });
+        checksum ^= similar::hash(&img).unwrap().0[0];
+    }
+    println!(
+        "10000 fingerprints including varied sample generation {:?} checksum {checksum}",
+        start.elapsed()
+    );
+    for (n, k) in [(100000, 10000), (500000, 100000)] {
+        let (_dir, mut lib) = fixture(n)?;
+        let db = &mut lib.db;
+        db.execute_batch("BEGIN;INSERT INTO managed(asset,digest,ext,mime) SELECT id,printf('%064x',id),'jpg','image/jpeg' FROM assets;DELETE FROM color_queue;COMMIT;")?;
+        let used = |db: &Connection| {
+            db.query_row("SELECT (page_count-freelist_count)*page_size FROM pragma_page_count,pragma_freelist_count,pragma_page_size",[],|r|r.get::<_,i64>(0))
+        };
+        let base = used(db)?;
+        let start = Instant::now();
+        {
+            let tx = db.transaction()?;
+            let mut bits = 0u128;
+            let mut rgb = 0u32;
+            let mut put =
+                tx.prepare("INSERT INTO fingerprints VALUES(?,1,'1700000000000000000-12345',?,?)")?;
+            for i in 1..=n {
+                if i % 10 != 0 {
+                    bits = (rand() as u128) << 64 | rand() as u128;
+                    rgb = rand() as u32 & 0xffffff
+                } else {
+                    bits ^= 0x100100000000000100100001
+                }
+                put.execute(rusqlite::params![i, bits.to_le_bytes(), rgb])?;
+            }
+            drop(put);
+            tx.commit()?;
+        }
+        println!(
+            "{n} fingerprints insert {:?} incremental bytes {}",
+            start.elapsed(),
+            used(db)? - base
+        );
+        for limit in [7, 12] {
+            let start = Instant::now();
+            let (indexed, pairs) = similar::groups(db, limit, |_| Ok(()))?;
+            assert_eq!(indexed, n);
+            assert!(pairs.len() >= n / 10);
+            println!(
+                "{n} grouped {} pairs, {limit} bits {:?}",
+                pairs.len(),
+                start.elapsed()
+            );
+        }
+        let selected = (1..=k).collect::<Vec<i64>>();
+        let r = req(
+            json!({"action":"batchRename","data":{"template":"{date}-{n}-{original}","first":1,"pad":6}}),
+        );
+        let start = Instant::now();
+        let preview = batch::plan(db, &r.data, &selected, false, |_| Ok(()))?;
+        assert_eq!(preview["conflicts"], 0);
+        println!(
+            "{k} rename preview {:?} IPC bytes {}",
+            start.elapsed(),
+            preview.to_string().len()
+        );
+        let start = Instant::now();
+        write(db, &r, &selected, None, |_| Ok(()))?;
+        println!("{k} rename with FTS and history {:?}", start.elapsed());
+        let start = Instant::now();
+        write(db, &req(json!({"action":"undo"})), &[], None, |_| Ok(()))?;
+        println!("{k} undo {:?}", start.elapsed());
+    }
+    Ok(())
+}

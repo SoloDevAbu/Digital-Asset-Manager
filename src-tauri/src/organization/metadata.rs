@@ -277,8 +277,22 @@ pub(super) fn change(
         _ => {
             match key {
                 "notes" => {
-                    ensure!(ids.len() == 1, "Choose one asset to annotate");
-                    value = notes(db, ids[0], r)?;
+                    if r.mode.is_empty() {
+                        ensure!(ids.len() == 1, "Choose one asset to annotate");
+                        value = notes(db, ids[0], r)?;
+                    } else if r.mode == "clear" {
+                        value.clear()
+                    } else {
+                        ensure!(
+                            matches!(r.mode.as_str(), "append" | "replace")
+                                && !value.trim().is_empty()
+                                && value.len() <= 8192,
+                            "Enter note text up to 8 KiB"
+                        );
+                        let now: i64 = db.query_row("SELECT unixepoch()", [], |r| r.get(0))?;
+                        value = json!([{"text":value,"mark":null,"created":now,"modified":now}])
+                            .to_string();
+                    }
                 }
                 "author" | "copyright" | "license" | "attribution" | "restrictions" | "project" => {
                 }
@@ -317,7 +331,29 @@ pub(super) fn change(
         "Apply this text to fewer assets at once"
     );
     let edit = edits::begin(db, &format!("property:{key}"))?;
-    let sql=format!("INSERT INTO deltas SELECT ?1,a.id,?2,{prior},nullif(?3,'') FROM json_each(?5) j CROSS JOIN assets a ON a.id=j.value WHERE coalesce({prior},'')<>?3");
+    let after = if r.mode == "append" {
+        if key == "notes" {
+            format!("json_insert(coalesce({prior},'[]'),'$[#]',json_extract(?3,'$[0]'))")
+        } else {
+            ensure!(
+                matches!(
+                    key,
+                    "description"
+                        | "author"
+                        | "license"
+                        | "copyright"
+                        | "attribution"
+                        | "restrictions"
+                        | "project"
+                ) && !value.is_empty(),
+                "Use replace for this field"
+            );
+            format!("coalesce(nullif({prior},'')||char(10),'')||?3")
+        }
+    } else {
+        "nullif(?3,'')".into()
+    };
+    let sql=format!("INSERT INTO deltas SELECT ?1,a.id,?2,{prior},{after} FROM json_each(?5) j CROSS JOIN assets a ON a.id=j.value WHERE coalesce({prior},'')<>coalesce({after},'')");
     let data = serde_json::to_string(ids)?;
     let valid: usize = db.query_row(
         "SELECT count(*) FROM json_each(?) j CROSS JOIN assets a ON a.id=j.value WHERE a.trashed=0",
@@ -326,6 +362,18 @@ pub(super) fn change(
     )?;
     ensure!(valid == ids.len(), "Selection contains removed assets");
     let n = db.execute(&sql, params![edit, field, value, key, data])?;
+    if r.mode == "append" {
+        let bad = if key == "notes" {
+            "length(cast(updated AS blob))>131072 OR json_array_length(updated)>128"
+        } else {
+            "length(cast(updated AS blob))>16384"
+        };
+        ensure!(
+            !db.prepare(&format!("SELECT 1 FROM deltas WHERE edit=? AND ({bad})"))?
+                .exists([edit])?,
+            "Append exceeds field limit"
+        );
+    }
     if n == 0 {
         db.execute("DELETE FROM edits WHERE id=?", [edit])?;
         return Ok(());

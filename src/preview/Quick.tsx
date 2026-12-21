@@ -149,13 +149,22 @@ function Rating({ a }: { a: Asset }) {
   );
 }
 export default function Quick({
+  fixed,
   initial,
   close,
 }: {
+  fixed?: Asset[];
   initial: number[];
   close: () => void;
 }) {
-  const { pages, cache, lib, error } = useOrg();
+  const { pages: catalog, cache, lib, error } = useOrg();
+  const pages = fixed
+    ? {
+        item: (i: number) => fixed[i],
+        total: fixed.length,
+        read: catalog.read.bind(catalog),
+      }
+    : catalog;
   const dialog = useRef<HTMLDialogElement>(null);
   const [at, move] = useState(initial);
   const [side, activate] = useState(0);

@@ -3,7 +3,7 @@ use anyhow::{ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 
-fn visibility(db: &Connection, id: i64, restore: bool) -> Result<()> {
+pub(crate) fn visibility(db: &Connection, id: i64, restore: bool) -> Result<()> {
     let (format,star,tagless):(String,bool,bool)=db.query_row(
  "SELECT format,EXISTS(SELECT 1 FROM favorites WHERE asset=?1),NOT EXISTS(SELECT 1 FROM asset_tags WHERE asset=?1) FROM assets WHERE id=?1 AND trashed=?2",params![id,restore],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).context("Selection changed")?;
     let delta = if restore { 1 } else { -1 };

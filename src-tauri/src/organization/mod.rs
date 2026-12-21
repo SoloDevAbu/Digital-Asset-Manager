@@ -1,6 +1,8 @@
 //! All organization edits are catalog-only. Resolve the original selection
 //! before releasing the reader and recheck its revision inside the writer.
+mod batch;
 mod edits;
+pub mod export;
 mod metadata;
 mod nodes;
 mod read;
@@ -29,6 +31,8 @@ pub(crate) fn properties(db: &Connection, ids: &[i64]) -> Result<Value> {
 #[serde(default)]
 pub struct Request {
     pub action: String,
+    pub expected: Option<i64>,
+    pub mode: String,
     pub data: Value,
     pub kind: String,
     pub id: i64,
@@ -81,6 +85,26 @@ pub async fn org_read(
         BROWSE_READS.fetch_add(1, SeqCst);
     }
     job(&state, move |s| {
+        if request.action == "plan" {
+            let (root, ids, rev) = s.with(session, |lib| {
+                let (ids, rev) = request.resolve(lib)?;
+                Ok((lib.root.clone(), ids, rev))
+            })?;
+            let db = library::writer(&root)?;
+            let tx = db.unchecked_transaction()?;
+            let revision: i64 =
+                tx.query_row("SELECT revision FROM sequence", [], |row| row.get(0))?;
+            ensure!(
+                rev.is_none_or(|v| v == revision) && request.expected.is_none_or(|v| v == revision),
+                "Selection changed. Reopen the batch dialog."
+            );
+            let mut preview =
+                batch::plan(&tx, &request.data, &ids, request.kind == "export", |_| {
+                    Ok(())
+                })?;
+            preview["revision"] = json!(revision);
+            return Ok(preview);
+        }
         if matches!(request.action.as_str(), "summary" | "properties")
             && request.selection.is_some()
         {
@@ -221,7 +245,8 @@ pub(super) fn write(
     mut check: impl FnMut(usize) -> Result<()>,
 ) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if let Some(rev) = revision {
+    if let Some(rev) = revision.or(r.expected) {
+        ensure!(r.expected.is_none_or(|v| v == rev), "Preview changed");
         ensure!(
             rev == tx.query_row("SELECT revision FROM sequence", [], |row| row
                 .get::<_, i64>(0))?,
@@ -231,6 +256,7 @@ pub(super) fn write(
     check(0)?;
     tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS affected(id INTEGER PRIMARY KEY);")?;
     match r.action.as_str() {
+        "batchRename" => batch::rename(&tx, r, ids, &mut check)?,
         "property" => metadata::change(&tx, r, ids, &mut check)?,
         "field" => metadata::definition(&tx, r)?,
         "assign" => edits::assign(&tx, r, ids, &mut check)?,

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { containsColor } from "./colors/palette";
 import { pending } from "./assets/properties";
@@ -78,6 +79,8 @@ function Count({ picks }: { picks: Picks }) {
   const { count: n } = usePick(picks);
   return <span>{count(n)} selected</span>;
 }
+const Review = lazy(() => import("./batch/Review"));
+const Batch = lazy(() => import("./batch/Batch"));
 function Actions({
   picks,
   ...props
@@ -296,6 +299,7 @@ export function App() {
       const current = currentPages.current;
       const q = current.query;
       const stable =
+        action !== "batchRename" &&
         q.scope === "all" &&
         !q.text &&
         !q.rules &&
@@ -566,7 +570,11 @@ export function App() {
                   lib={lib}
                   scope={scope}
                   go={go}
-                  settings={setDialog}
+                  settings={(s) =>
+                    pending() && s === "duplicates"
+                      ? fail("Save or cancel the inspector edit first.")
+                      : setDialog(s)
+                  }
                   toggle={() => change({ sidebar: false })}
                   action={action}
                 />
@@ -591,7 +599,11 @@ export function App() {
                 }
                 prefs={prefs}
                 change={change}
-                settings={setDialog}
+                settings={(s) =>
+                  pending() && s === "duplicates"
+                    ? fail("Save or cancel the inspector edit first.")
+                    : setDialog(s)
+                }
                 action={action}
               />
               {lib && <Breadcrumbs />}
@@ -682,6 +694,11 @@ export function App() {
               <Actions
                 key={session + ":" + scope}
                 picks={picks}
+                openBatch={() =>
+                  pending()
+                    ? fail("Save or cancel the inspector edit first.")
+                    : setDialog("batch")
+                }
                 trash={scope === "trash"}
                 trashCount={lib.counts.trash}
                 act={manage}
@@ -726,7 +743,22 @@ export function App() {
             <Activity cache={cache} />
             <span>{prefs[sizing(prefs).key]} px</span>
           </footer>
-          {dialog === "tagManager" && lib ? (
+          {dialog === "duplicates" && lib ? (
+            <Suspense>
+              <Review
+                key={session}
+                close={() => setDialog("")}
+                update={(result) => {
+                  picks.clear();
+                  apply(result);
+                }}
+              />
+            </Suspense>
+          ) : dialog === "batch" && lib ? (
+            <Suspense>
+              <Batch key={session} close={() => setDialog("")} />
+            </Suspense>
+          ) : dialog === "tagManager" && lib ? (
             <TagManager close={() => setDialog("")} />
           ) : dialog === "create" ? (
             <Create
