@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { Pages } from "./resources";
+import { Pages, Thumbs } from "./resources";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -26,4 +26,52 @@ it("keeps the selected snapshot when a live import read finishes after pinning",
   expect(pages.item(0)?.id).toBe(7);
   expect(results).toEqual([10000]);
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("coalesces page reads only in the same generation", async () => {
+  const read = vi.fn(async () => ({
+    total: 1,
+    items: [{ id: 1 }],
+    revision: 1,
+  }));
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: read } });
+  const pages = new Pages(1, {
+    scope: "all",
+    order: "added",
+    direction: "desc",
+    group: "",
+    text: "",
+    format: "",
+  });
+  const first = pages.read(0);
+  const other = pages.read(0);
+  expect(read).toHaveBeenCalledTimes(1);
+  pages.invalidate();
+  await Promise.all([first, other]);
+  expect(pages.item(0)).toBeUndefined();
+  await pages.read(0);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(pages.item(0)?.id).toBe(1);
+});
+
+it("prioritizes promoted visible thumbnails and cancels deferred work", async () => {
+  vi.useFakeTimers();
+  try {
+    const read = vi.fn(async () => new ArrayBuffer(20));
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: read } });
+    const cache = new Thumbs(1, 1, 64, 32);
+    cache.scrolling();
+    cache.load(3, 128, 1, () => {});
+    await Promise.resolve();
+    expect(read).not.toHaveBeenCalled();
+    cache.promote(3, 128, 2);
+    expect(read).toHaveBeenCalledTimes(1);
+    cache.load(4, 128, 1, () => {});
+    cache.dispose();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(cache.pending()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -394,14 +394,18 @@ pub(super) fn apply(
     let col = if undo { "prior" } else { "updated" };
     let mut cursor = i64::MIN;
     let mut done = 0;
+    // Fewer FTS segment flushes for large renames. Keep potentially
+    // large multiline metadata on the smaller chunk size.
+    let limit = if key == "name" { 8192 } else { 2048 };
+    let mut fill=db.prepare(&format!("INSERT INTO patch SELECT target,nullif(field,0),{col} FROM deltas WHERE edit=? AND target>? ORDER BY target LIMIT ?"))?;
     while done < n {
-        let count=db.execute(&format!("INSERT INTO patch SELECT target,nullif(field,0),{col} FROM deltas WHERE edit=? AND target>? ORDER BY target LIMIT 2048"),params![edit,cursor])?;
+        let count = fill.execute(params![edit, cursor, limit])?;
         ensure!(count > 0, "Incomplete metadata change");
         cursor = db.query_row("SELECT max(id) FROM patch", [], |r| r.get(0))?;
         match key{
- "name"=>db.execute_batch("INSERT OR IGNORE INTO original_names SELECT a.id,a.name FROM patch b JOIN assets a ON a.id=b.id;
+ "name"=>db.execute_batch("INSERT OR IGNORE INTO original_names SELECT a.id,a.name FROM patch b CROSS JOIN assets a ON a.id=b.id;
  INSERT OR IGNORE INTO preferences VALUES('dynamic','1');
- UPDATE assets SET name=b.v FROM patch b WHERE assets.id=b.id;
+ UPDATE assets SET name=(SELECT v FROM patch WHERE id=assets.id) WHERE id IN (SELECT id FROM patch);
  DELETE FROM name_parts WHERE rowid IN (SELECT id FROM patch);
  INSERT INTO name_parts(rowid,name) SELECT id,v FROM patch;
  UPDATE search SET name=(SELECT v FROM patch WHERE id=search.asset) WHERE rowid IN (SELECT p.pos+1 FROM patch b CROSS JOIN positions p ON p.asset=b.id AND p.ordering='added');

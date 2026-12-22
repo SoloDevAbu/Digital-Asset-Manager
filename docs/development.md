@@ -51,6 +51,8 @@ Run the [color workloads](colors.md) as well. Keep cached palette display below 
 
 Run the [duplicate and batch workloads](duplicates.md) in the release suite above. Record the full group pass separately from virtualized browsing. Check fingerprint counts and the shared queue after the color profile.
 
+Run the [Phase 9.1 controls](phase-nine-one-performance.md) for fresh versus reused queries, blank-window memory, repeated open and close, and sustained media recovery.
+
 ## CI and future private operation
 
 See [workflow decisions and transition plan](ci.md). Keep development public through the first production release. Only change visibility, allowances or publication settings with explicit owner approval.

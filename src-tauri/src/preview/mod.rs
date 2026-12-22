@@ -84,8 +84,18 @@ pub async fn preview_open(
             .extension()
             .and_then(|e| e.to_str())
             .context("Missing file type")?;
-        let mut data = Vec::new();
-        File::open(&path)?.take(65536).read_to_end(&mut data)?;
+        // Raster signature checks use only the header. Keep the larger
+        // bounded probe for media containers and codec markers.
+        let limit = if matches!(
+            ext,
+            "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tiff" | "tif" | "ico"
+        ) {
+            512
+        } else {
+            65536
+        };
+        let mut data = Vec::with_capacity(limit.min(bytes) as usize);
+        File::open(&path)?.take(limit).read_to_end(&mut data)?;
         let mime = match ext {
             "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tiff" | "tif" | "ico" => {
                 let fmt = image::ImageFormat::from_extension(ext).context("Invalid extension")?;

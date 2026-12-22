@@ -148,6 +148,7 @@ export default function Review({
       }
       if (result && ticket.current === id) {
         set(result);
+        actual.current = 0;
         scroll(0);
         if (list.current) list.current.scrollTop = 0;
       }
@@ -167,6 +168,7 @@ export default function Review({
   const height = visual ? 226 : 122;
   const n = visual ? (data?.total ?? 0) : (data?.rows.length ?? 0);
   const step = Math.min(height, 12000000 / Math.max(1, n));
+  const actual = useRef(0);
   const top = Math.max(0, Math.min(Math.floor(offset / step) - 2, n - 6));
   useEffect(() => {
     if (!visual || busy || !data || !n || pair || confirm) return;
@@ -187,7 +189,7 @@ export default function Review({
     };
   }, [visual, busy, top, data, pair, confirm]);
   useEffect(() => {
-    if (!pair && list.current) list.current.scrollTop = offset;
+    if (!pair && list.current) list.current.scrollTop = actual.current;
   }, [pair]);
   if (pair)
     return (
@@ -283,6 +285,7 @@ export default function Review({
                     tab(!!i);
                     choose(undefined);
                     set(undefined);
+                    actual.current = 0;
                     scroll(0);
                     void perform(i ? "compare" : "recent");
                   }}
@@ -373,7 +376,11 @@ export default function Review({
             <div
               className="bt-list"
               ref={list}
-              onScroll={(e) => scroll(e.currentTarget.scrollTop)}
+              onScroll={(e) => {
+                const y = (actual.current = e.currentTarget.scrollTop);
+                if (Math.floor(y / step) !== Math.floor(offset / step))
+                  scroll(y);
+              }}
             >
               {!n && !busy ? (
                 <div className="bt-empty">

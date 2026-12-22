@@ -21,7 +21,13 @@ fn build_plan(db: &Connection, q: &Query, catalog: bool) -> Result<Plan> {
     if let Some(rule) = &q.rules {
         children.push(rule.clone());
     }
+    // With a positive text constraint, probe the rating of each surviving
+    // candidate instead of building a second library-wide list of ratings.
+    let probe_rating = children
+        .iter()
+        .any(|r| r.field == Field::Text && !r.exclude);
     let mut plan = Builder {
+        probe_rating,
         db,
         args: vec![],
         trash: q.scope == "trash",
@@ -45,8 +51,8 @@ fn build_plan(db: &Connection, q: &Query, catalog: bool) -> Result<Plan> {
             let s=plan.put(r.value.clone());
             let prefix=plan.put(format!("{}%",like(&r.value)));
             let tags=plan.put(format!("tags : {}*",literal(&r.value)));
-            let table=if plan.trash{"archived"}else{"search"};
-            format!("CASE WHEN name={s} COLLATE NOCASE THEN 0 WHEN name LIKE {prefix} ESCAPE '\\' THEN 1 WHEN id IN (SELECT asset FROM {table} WHERE {table} MATCH {tags}) THEN 2 ELSE 3 END, added DESC,id DESC")
+            let tags_query = postings(plan.trash);
+            format!("CASE WHEN name={s} COLLATE NOCASE THEN 0 WHEN name LIKE {prefix} ESCAPE '\\' THEN 1 WHEN id IN ({tags_query}{tags}) THEN 2 ELSE 3 END, added DESC,id DESC")
         })
     } else {
         None
@@ -61,6 +67,17 @@ fn build_plan(db: &Connection, q: &Query, catalog: bool) -> Result<Plan> {
         args: plan.args,
         from,
     })
+}
+
+// A MATCH can read just the posting list. Reading the unindexed asset
+// column instead forces FTS5 to fetch the full document for every hit.
+// Active rowids are added positions + 1 (including negative ranks).
+fn postings(trash: bool) -> &'static str {
+    if trash {
+        "SELECT rowid FROM archived WHERE archived MATCH "
+    } else {
+        "SELECT p.asset FROM search CROSS JOIN positions p ON p.ordering='added' AND p.pos=search.rowid-1 WHERE search MATCH "
+    }
 }
 
 fn like(value: &str) -> String {
@@ -123,6 +140,7 @@ pub(super) fn relation(field: Field) -> Option<&'static str> {
 }
 struct Builder<'a> {
     db: &'a Connection,
+    probe_rating: bool,
     args: Vec<String>,
     trash: bool,
     fuzzy: bool,
@@ -202,8 +220,8 @@ impl Builder<'_> {
                 } else {
                     let expr = term(self.db, r, self.fuzzy)?;
                     self.args.extend([expr.clone(), expr.clone(), expr]);
-                    let t = if self.trash { "archived" } else { "search" };
-                    format!("id IN (SELECT asset FROM {t} WHERE {t} MATCH ?
+                    let postings = postings(self.trash);
+                    format!("id IN ({postings}?
                         UNION ALL SELECT a.id FROM places p CROSS JOIN assets a ON a.folder=p.ref WHERE places MATCH ? AND p.kind='folder'
                         UNION ALL SELECT m.asset FROM places p CROSS JOIN asset_collections m ON m.collection=p.ref WHERE places MATCH ? AND p.kind='collection')")
                 }
@@ -305,6 +323,10 @@ impl Builder<'_> {
                     if field == Rating {
                         if matches_zero {
                             format!("id NOT IN (SELECT asset FROM ratings WHERE NOT ({pred}))")
+                        } else if self.probe_rating {
+                            format!(
+                                "EXISTS(SELECT 1 FROM ratings WHERE asset=assets.id AND {pred})"
+                            )
                         } else {
                             format!("id IN (SELECT asset FROM ratings WHERE {pred})")
                         }
@@ -498,6 +520,8 @@ impl Builder<'_> {
 // than joining every match back to the assets table. Only one viewport page
 // will fetch card data. Relevance tiers preserve the original order on ties.
 pub fn quick_ranks(db: &Connection, q: &Query) -> Result<Vec<i64>> {
+    #[cfg(feature = "bench-ui")]
+    let start = std::time::Instant::now();
     let rules = parser::parse(&q.text)?;
     ensure!(!rules.is_empty(), "Enter a search term");
     let mut terms = Vec::new();
@@ -509,6 +533,8 @@ pub fn quick_ranks(db: &Connection, q: &Query) -> Result<Vec<i64>> {
             .exists([&t])?;
         terms.push(t);
     }
+    #[cfg(feature = "bench-ui")]
+    let parsed = start.elapsed();
     let all = terms.join(" AND ");
     let read = |expr: &str| -> Result<Vec<i64>> {
         let mut stmt = db.prepare_cached(crate::catalog::SEARCH)?;
@@ -534,6 +560,14 @@ pub fn quick_ranks(db: &Connection, q: &Query) -> Result<Vec<i64>> {
     } else {
         read(&all)?
     };
+    #[cfg(feature = "bench-ui")]
+    if std::env::var_os("DAM_TRACE").is_some() {
+        println!(
+            "RANK parse_places_us={} candidates_us={}",
+            parsed.as_micros(),
+            (start.elapsed() - parsed).as_micros()
+        );
+    }
     if q.relevance && ids.len() > 1 {
         let phrase = rules
             .iter()
@@ -546,6 +580,12 @@ pub fn quick_ranks(db: &Connection, q: &Query) -> Result<Vec<i64>> {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let starts = read(&format!("name : ^{}*", literal(&phrase)))?;
         let tags = read(&format!("tags : ({all})"))?;
+        // Leave the common, already correctly ordered case in place.
+        if exact.is_empty()
+            && (starts == ids || starts.is_empty() && (tags.is_empty() || tags == ids))
+        {
+            return Ok(ids);
+        }
         let mut buckets: [Vec<i64>; 4] = Default::default();
         let mut tiers = [exact.as_slice(), starts.as_slice(), tags.as_slice()];
         for id in ids.drain(..) {

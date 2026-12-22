@@ -425,3 +425,20 @@ fn color_migration_rolls_back() -> Result<()> {
     assert!(db.prepare("SELECT * FROM color_analysis").is_err());
     Ok(())
 }
+
+#[test]
+fn revisiting_queries_keeps_order_and_rejects_old_snapshots() -> Result<()> {
+    let (_dir, mut lib) = fixture()?;
+    assert_eq!(ids(&mut lib, "dashboard rating:>=4")?, [1]);
+    assert_eq!(ids(&mut lib, "dashboard")?, [1, 2, 3, 4]);
+    assert_eq!(ids(&mut lib, "dashboard rating:>=4")?, [1]);
+    assert_eq!(ids(&mut lib, "dashboard")?, [1, 2, 3, 4]);
+    lib.db
+        .execute_batch("DELETE FROM ratings;UPDATE sequence SET revision=revision+1;")?;
+    assert!(ids(&mut lib, "dashboard rating:>=4")?.is_empty());
+    assert!(!reusable_text("ADDED:7d"));
+    assert!(!reusable_text("\"modified\":today"));
+    assert!(reusable_text("ext:jpg rating:>=4"));
+    assert_eq!(ids(&mut lib, "dashboard rating:<=1")?, [1, 2, 3, 4]);
+    Ok(())
+}

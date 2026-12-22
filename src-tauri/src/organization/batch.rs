@@ -157,7 +157,7 @@ pub(super) fn plan(
 ) -> Result<Value> {
     ensure!(!ids.is_empty() && ids.len() <= 1_000_000, "Select assets");
     let naming = Naming::new(data)?;
-    db.execute_batch("DROP TABLE IF EXISTS temp.planned;CREATE TEMP TABLE planned(pos INTEGER PRIMARY KEY,asset INTEGER UNIQUE,prior TEXT,new TEXT,k TEXT,problem TEXT);CREATE INDEX plan_key ON planned(k);")?;
+    db.execute_batch("DROP TABLE IF EXISTS temp.planned;CREATE TEMP TABLE planned(pos INTEGER PRIMARY KEY,asset INTEGER UNIQUE,prior TEXT,new TEXT,k TEXT,problem TEXT);")?;
     let mut read=db.prepare("SELECT a.id,a.name,coalesce(o.filename,a.name),a.format,a.width,a.height,coalesce(strftime('%Y-%m-%d',a.added,'unixepoch'),''),m.ext FROM json_each(?) j CROSS JOIN assets a ON a.id=j.value LEFT JOIN original_names o ON o.asset=a.id LEFT JOIN managed m ON m.asset=a.id WHERE a.trashed=0")?;
     let mut put = db.prepare("INSERT INTO planned VALUES(?,?,?,?,?,?)")?;
     let mut n = 0;
@@ -172,7 +172,7 @@ pub(super) fn plan(
             put.execute(params![
                 n,
                 row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
+                row.get_ref(1)?.as_str()?,
                 name,
                 name.to_lowercase(),
                 error
@@ -181,7 +181,9 @@ pub(super) fn plan(
         }
     }
     ensure!(ids.len() == n, "Selection changed");
-    db.execute_batch("UPDATE planned SET problem='Repeated name' WHERE problem IS NULL AND k IN (SELECT k FROM planned GROUP BY k HAVING count(*)>1);")?;
+    // Bulk-load before indexing. Avoid maintaining a second B-tree per
+    // insert while preserving the same normalized conflict keys.
+    db.execute_batch("CREATE INDEX plan_key ON planned(k); UPDATE planned SET problem='Repeated name' WHERE problem IS NULL AND k IN (SELECT k FROM planned GROUP BY k HAVING count(*)>1);")?;
     if !export {
         db.execute_batch("UPDATE planned SET problem='Name already in library' WHERE problem IS NULL AND prior!=new AND EXISTS(SELECT 1 FROM assets a WHERE a.trashed=0 AND a.name=planned.new COLLATE NOCASE AND NOT EXISTS(SELECT 1 FROM planned x WHERE x.asset=a.id));")?;
     }

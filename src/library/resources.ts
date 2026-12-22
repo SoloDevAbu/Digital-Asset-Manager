@@ -46,6 +46,13 @@ export class Lru<K, V> {
   }
 }
 export const PAGE = 80;
+// An instrumented WebView may sample phase boundaries without retaining
+// performance entries, query text or catalog data in normal sessions.
+export function tracePage(stage: string) {
+  (window as Window & { __pageStage?: (name: string) => void }).__pageStage?.(
+    stage,
+  );
+}
 let serial = 0;
 export class Pages {
   cache = new Lru<number, Page>(12);
@@ -95,13 +102,37 @@ export class Pages {
     const page = this.cache.get(index);
     return !!page && this.fresh.has(page);
   }
+  private reading?: {
+    index: number;
+    serial: number;
+    generation: WeakSet<Page>;
+    promise: Promise<Page>;
+  };
   async read(index: number): Promise<Page> {
+    const pending = this.reading;
+    if (
+      pending &&
+      pending.serial === serial &&
+      pending.generation === this.fresh &&
+      pending.index === index
+    )
+      return pending.promise;
+    const promise = this.fetchPage(index);
+    this.reading = { index, serial, generation: this.fresh, promise };
+    try {
+      return await promise;
+    } finally {
+      if (this.reading?.promise === promise) this.reading = undefined;
+    }
+  }
+  private async fetchPage(index: number): Promise<Page> {
     const cached = this.cache.get(index);
     if (cached && this.fresh.has(cached)) return cached;
     const generation = this.fresh;
     this.requests++;
     const request = ++serial;
     const snapshot = this.pinned;
+    if (!index) tracePage("invoke");
     const result = await invoke<Page>("page", {
       session: this.session,
       query: this.query,
@@ -111,6 +142,7 @@ export class Pages {
       limit: PAGE,
     });
     if (request === serial && generation === this.fresh) {
+      if (!index) tracePage("response");
       // A selection can pin the visible rows while an import refresh is in
       // flight. Never publish the prepended rows under the selected indices.
       if (
@@ -118,7 +150,7 @@ export class Pages {
         this.pinned !== undefined &&
         result.total > this.pinned
       )
-        return this.read(index);
+        return this.fetchPage(index);
       this.revision = result.revision;
       this.total = result.total;
       this.publishCount(result.total);
@@ -196,6 +228,17 @@ export class Thumbs {
   };
   pending = () => this.queue.size;
   private frame = 0;
+  private resume?: ReturnType<typeof setTimeout>;
+  // While moving, reserve one worker for newly visible rows. Keep the
+  // other slots available for prefetch, and restore the full pool at rest.
+  scrolling() {
+    if (this.closed) return;
+    clearTimeout(this.resume);
+    this.resume = setTimeout(() => {
+      this.resume = undefined;
+      this.pump();
+    }, 80);
+  }
   private notify() {
     if (!this.frame && this.listeners.size) {
       this.frame = requestAnimationFrame(() => {
@@ -204,15 +247,27 @@ export class Thumbs {
       });
     }
   }
+  private cleanup = new Set<() => void>();
+  onDispose(fn: () => void) {
+    this.cleanup.add(fn);
+    return () => this.cleanup.delete(fn);
+  }
   dispose() {
     if (this.frame) cancelAnimationFrame(this.frame);
+    clearTimeout(this.resume);
     this.closed = true;
+    this.cleanup.forEach((fn) => fn());
+    this.cleanup.clear();
+    this.listeners.clear();
     this.cache.clear();
     this.queue.clear();
   }
   promote(key: number, edge: number, priority: number) {
     const entry = this.queue.get(key + ":" + edge);
-    if (entry) entry.priority = Math.max(entry.priority, priority);
+    if (entry && entry.priority < priority) {
+      entry.priority = priority;
+      this.pump();
+    }
   }
   load(
     key: number,
@@ -266,6 +321,12 @@ export class Thumbs {
           best = id;
       }
       if (!best) break;
+      if (
+        this.resume &&
+        this.active.size === this.workers - 1 &&
+        this.queue.get(best)!.priority < 2
+      )
+        break;
       this.active.add(best);
       void this.run(best, this.queue.get(best)!);
     }

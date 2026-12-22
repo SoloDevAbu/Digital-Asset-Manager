@@ -63,6 +63,7 @@ function reports(cache: Thumbs) {
       Math.max(65536, JSON.stringify(v).length * 2),
     );
     snapshots.set(cache, entries);
+    cache.onDispose(() => entries?.clear());
   }
   return entries;
 }
@@ -155,7 +156,7 @@ function Panel({
     110,
   );
   const properties = multiple ? range : response?.[1];
-  const technical = useTechnical(session, single);
+  const technical = useTechnical(session, cache, single);
   const technicalTitle = "Technical metadata";
   useLayoutEffect(() => {
     if (!single) return;

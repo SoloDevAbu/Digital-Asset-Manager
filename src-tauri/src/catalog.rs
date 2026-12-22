@@ -89,6 +89,42 @@ pub struct View {
     ids: Vec<i64>,
     groups: Vec<(String, usize)>,
 }
+// Backtracking during typing and history navigation should not repeat a
+// complete sort. Retain only ID vectors, never asset data or selection state.
+// Scope, grouping and time-relative queries deliberately bypass this cache.
+#[derive(Default)]
+pub struct Recent {
+    revision: i64,
+    views: Vec<View>,
+}
+impl Recent {
+    const IDS: usize = 2 * 1024 * 1024 / std::mem::size_of::<i64>();
+    fn push(&mut self, mut view: View) {
+        let q = &view.query;
+        if q.scope != "all"
+            || !q.group.is_empty()
+            || q.rules.is_some()
+            || q.text.is_empty()
+            || q.text.len() > 2048
+            || q.tick != 0
+            || q.format.len() > 32
+            || q.order.len() > 32
+            || q.direction.len() > 8
+            || view.ids.len() > Self::IDS
+            || !crate::discovery::reusable_text(&q.text)
+        {
+            return;
+        }
+        view.ids.shrink_to_fit();
+        while self.views.len() >= 8
+            || self.views.iter().map(|v| v.ids.capacity()).sum::<usize>() + view.ids.capacity()
+                > Self::IDS
+        {
+            self.views.remove(0);
+        }
+        self.views.push(view);
+    }
+}
 impl View {
     #[allow(dead_code)]
     pub fn stable_after_organization(&self) -> bool {
@@ -218,6 +254,8 @@ impl Library {
     }
 
     fn matching(&self, q: &Query) -> Result<View> {
+        #[cfg(feature = "bench-ui")]
+        let started = std::time::Instant::now();
         let mut view = View {
             query: q.clone(),
             ids: vec![],
@@ -326,13 +364,30 @@ impl Library {
             _ => "bucket,",
         };
         let sql = format!("SELECT id,{key} AS bucket FROM {from} WHERE {} ORDER BY {prefix} {ordering} LIMIT 1000001",conditions.join(" AND "));
+        #[cfg(feature = "bench-ui")]
+        if std::env::var_os("DAM_QUERY_PLAN").is_some() && self.view.is_none() {
+            let mut explain = self.db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+            for row in explain.query_map(params_from_iter(&args), |r| r.get::<_, String>(3))? {
+                println!("PLAN {}", row?);
+            }
+        }
         let mut stmt = self.db.prepare_cached(&sql)?;
+        #[cfg(feature = "bench-ui")]
+        let planned = started.elapsed();
         let mut rows = stmt.query(params_from_iter(args))?;
         let mut parts: [Vec<i64>; 4] = Default::default();
         let mut previous_day = None;
         let mut month = String::new();
         let mut n = 0;
         while let Some(row) = rows.next()? {
+            #[cfg(feature = "bench-ui")]
+            if n == 0 && std::env::var_os("DAM_TRACE").is_some() {
+                println!(
+                    "SQL plan_us={} first_step_us={}",
+                    planned.as_micros(),
+                    (started.elapsed() - planned).as_micros()
+                );
+            }
             n += 1;
             ensure!(n <= 1_000_000, "Narrow the search to one million results");
             if sizes {
@@ -426,6 +481,8 @@ impl Library {
             && q.text.is_empty()
             && q.rules.is_none()
             && (q.scope == "all" || (q.scope == "untagged" && q.order == "added"));
+        #[cfg(feature = "bench-ui")]
+        let started = std::time::Instant::now();
         let (total, ids) = if direct {
             let key = if q.scope == "all" { &q.order } else { &q.scope };
             let total =
@@ -463,7 +520,17 @@ impl Library {
                 self.revision = revision;
             }
             if self.view.as_ref().map(|v| &v.query) != Some(&q) {
-                self.view = Some(self.matching(&q)?);
+                if self.view.is_none() || self.recent.revision != revision {
+                    self.recent.views.clear();
+                    self.recent.revision = revision;
+                }
+                let next = match self.recent.views.iter().position(|v| v.query == q) {
+                    Some(i) => self.recent.views.remove(i),
+                    None => self.matching(&q)?,
+                };
+                if let Some(old) = self.view.replace(next) {
+                    self.recent.push(old);
+                }
             }
             let view = self.view.as_ref().unwrap();
             if start == 0 {
@@ -480,6 +547,13 @@ impl Library {
                     .collect(),
             )
         };
+        #[cfg(feature = "bench-ui")]
+        if start == 0 && std::env::var_os("DAM_TRACE").is_some() {
+            println!(
+                "CATALOG order_count_us={} total={total}",
+                started.elapsed().as_micros()
+            );
+        }
         let join = if ranked {
             "CROSS JOIN positions p ON p.ordering='added' AND p.pos=j.value CROSS JOIN assets a ON a.id=p.asset"
         } else {
@@ -677,4 +751,25 @@ impl Library {
         }
         Ok(result)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn bounded_query_history() {
+    let mut cache = Recent::default();
+    for n in 1..=16 {
+        let size = if n <= 12 { 1 } else { Recent::IDS / 3 };
+        cache.push(View {
+            query: Query {
+                scope: "all".into(),
+                text: n.to_string(),
+                ..Default::default()
+            },
+            ids: vec![0; size],
+            groups: vec![],
+        });
+        assert!(cache.views.len() <= 8);
+        assert!(cache.views.iter().map(|v| v.ids.capacity()).sum::<usize>() <= Recent::IDS);
+    }
+    assert_eq!(cache.views.len(), 3);
 }

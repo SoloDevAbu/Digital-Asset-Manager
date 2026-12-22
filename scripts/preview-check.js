@@ -13,7 +13,7 @@ window.runPreviewCheck = async ({
 }) => {
   const mode = window.previewMode,
     log = {};
-  const large = mode === "large",
+  const large = mode === "large" || mode === "media-soak",
     capture = mode === "capture" || large;
   const elapsed = (start) => Math.round((performance.now() - start) * 10) / 10;
   const until = async (fn, ms = 6000) => {
@@ -285,65 +285,79 @@ window.runPreviewCheck = async ({
           "Sound.ogg",
           "Sound.m4a",
         ];
-    for (const name of clips) {
-      const start = await open(name);
-      await insist(() =>
-        find(".pv-player audio[src],.pv-player video[src],.pv-fallback"),
-      );
-      const m = find("audio,video");
-      if (!m) {
-        log[name].error = "No source";
-        await finish();
-        continue;
-      }
-      m.muted = true;
-      try {
-        await Promise.race([m.play(), sleep(large ? 8000 : 3000)]);
-        if (!(await until(() => m.currentTime > 0.55, 3200)))
-          throw Error("No playback");
-        log[name].play = elapsed(start);
-        log[name].duration = m.duration;
-        if (large || name === "Loop.webm" || name === "Sound.wav")
-          await snap(
-            large
-              ? name === "Hour.mp3"
-                ? "LongAudio"
-                : name === "Cinema1080.mp4"
-                  ? "Cinema"
-                  : "CinemaUHD"
-              : m.videoWidth
-                ? "Video"
-                : "Audio",
-          );
-        const target = m.duration * 0.6;
-        await mark("playing " + name);
-        m.currentTime = target;
-        log[name].seek = await until(
-          () => !m.seeking && m.currentTime >= target + 0.04,
-          4000,
+    const replay = mode === "media-soak" ? 3 : 1;
+    for (let pass = 0; pass < replay; pass++) {
+      for (const name of clips) {
+        const start = await open(name);
+        await insist(() =>
+          find(".pv-player audio[src],.pv-player video[src],.pv-fallback"),
         );
-        if (large) {
-          m.loop = true;
-          await sleep(name === "Hour.mp3" ? 12000 : 5000);
+        const m = find("audio,video");
+        if (!m) {
+          log[name].error = "No source";
+          await finish();
+          continue;
         }
-        log[name].position = m.currentTime;
-        if (m.videoWidth) {
-          const q = m.getVideoPlaybackQuality?.();
-          log[name].frames = [
-            m.videoWidth,
-            m.videoHeight,
-            q?.totalVideoFrames,
-            q?.droppedVideoFrames,
-          ];
+        m.muted = true;
+        try {
+          await Promise.race([m.play(), sleep(large ? 8000 : 3000)]);
+          if (!(await until(() => m.currentTime > 0.55, 3200)))
+            throw Error("No playback");
+          log[name].play = elapsed(start);
+          log[name].duration = m.duration;
+          if (large || name === "Loop.webm" || name === "Sound.wav")
+            await snap(
+              large
+                ? name === "Hour.mp3"
+                  ? "LongAudio"
+                  : name === "Cinema1080.mp4"
+                    ? "Cinema"
+                    : "CinemaUHD"
+                : m.videoWidth
+                  ? "Video"
+                  : "Audio",
+            );
+          const target = m.duration * 0.6;
+          await mark("playing " + name);
+          m.currentTime = target;
+          log[name].seek = await until(
+            () => !m.seeking && m.currentTime >= target + 0.04,
+            4000,
+          );
+          if (large) {
+            m.loop = true;
+            await sleep(name === "Hour.mp3" ? 12000 : 5000);
+          }
+          log[name].position = m.currentTime;
+          if (m.videoWidth) {
+            const q = m.getVideoPlaybackQuality?.();
+            log[name].frames = [
+              m.videoWidth,
+              m.videoHeight,
+              q?.totalVideoFrames,
+              q?.droppedVideoFrames,
+            ];
+          }
+          m.pause();
+          await sleep(100);
+        } catch (e) {
+          log[name].error = String(e) + " " + m.error?.code;
         }
-        m.pause();
-        await sleep(100);
-      } catch (e) {
-        log[name].error = String(e) + " " + m.error?.code;
+        await mark("codec " + name + " " + JSON.stringify(log[name]));
+        await finish();
+        if (m.hasAttribute("src") || !m.paused)
+          throw Error("Media not released");
       }
-      await mark("codec " + name + " " + JSON.stringify(log[name]));
-      await finish();
-      if (m.hasAttribute("src") || !m.paused) throw Error("Media not released");
+      if (replay > 1) {
+        if (
+          clips.some(
+            (name) => !log[name]?.play || !log[name]?.seek || log[name].error,
+          )
+        )
+          throw Error("Playback or seek failed during repeated media switches");
+        await mark("media-settled-" + pass);
+        await sleep(10000);
+      }
     }
   }
   await mark("recovery");

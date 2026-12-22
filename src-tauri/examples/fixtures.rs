@@ -53,6 +53,13 @@ fn main() -> Result<()> {
         [1000, 10000, 100000, 500000].contains(&count),
         "Unsupported size"
     );
+    if args[3] == "profile" {
+        ensure!(
+            target.join(".dam-fixture").is_file(),
+            "Use an isolated fixture copy"
+        );
+        return post_rebuild(target);
+    }
     ensure!(
         matches!(args[3].as_str(), "photos" | "metadata"),
         "Expected photos or metadata"
@@ -64,6 +71,52 @@ fn main() -> Result<()> {
     }
     if std::env::var_os("DAM_SEARCH_FIXTURE").is_some() {
         discovery_profile(target, count)?;
+    }
+    Ok(())
+}
+
+// Match the WebView workload after all edits and the transactional rebuild.
+// Force fresh views, retain SQLite's real page cache, and check page stability.
+fn post_rebuild(target: &Path) -> Result<()> {
+    let mut lib = library::open(target)?;
+    for term in [
+        "solstice",
+        "arch",
+        "amber",
+        "*stice*",
+        "solstice ext:jpg rating:>=4",
+        "type:image width:>=3840 size:>5MB rating:>=4",
+    ] {
+        let query = Query {
+            scope: "all".into(),
+            order: "added".into(),
+            relevance: true,
+            text: term.into(),
+            ..Default::default()
+        };
+        let mut trials = vec![];
+        let mut first = None;
+        for _ in 0..12 {
+            lib.view = None;
+            let start = Instant::now();
+            let page = lib.page(query.clone(), 0, 80)?;
+            let sql = start.elapsed();
+            let data = serde_json::to_vec(&page)?;
+            trials.push((sql, start.elapsed() - sql));
+            ensure!(
+                first.get_or_insert(data.clone()) == &data,
+                "Unstable results"
+            );
+        }
+        let cold = trials[0].0;
+        trials.sort();
+        println!(
+            "{term} first {cold:?} fresh p50 {:?} p95 {:?} encode at median {:?} bytes {}",
+            trials[6].0,
+            trials[11].0,
+            trials[6].1,
+            first.unwrap().len()
+        );
     }
     Ok(())
 }

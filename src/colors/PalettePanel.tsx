@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { colord } from "colord";
 import { RefreshCw, Search } from "lucide-react";
 import { useFinder } from "../discovery/store";
@@ -90,7 +90,7 @@ export function PalettePanel({ session, id }: { session: number; id: number }) {
     [index, select] = useState(0),
     [pass, refresh] = useState(0);
   const { filter, options } = useFinder();
-  useEffect(() => {
+  useLayoutEffect(() => {
     let alive = true;
     void invoke<Palette | null>("palette_info", {
       session,
