@@ -34,6 +34,8 @@ export { layout } from "./layout";
 
 const Quick = lazy(() => import("../preview/Quick"));
 interface Props extends Options {
+  tile?: typeof Tile;
+  compareFonts?: () => void;
   liveTotal: number;
   importing: { current: boolean };
   pages: Pages;
@@ -55,6 +57,8 @@ const same = (a: Span[], b: Span[]) =>
   a.every(([s, e], i) => s === b[i][0] && e === b[i][1]);
 
 export function Grid({
+  tile: Card = Tile,
+  compareFonts,
   liveTotal,
   importing,
   pages,
@@ -104,6 +108,10 @@ export function Grid({
   const [preview, show] = useState<number[]>();
   const open = useCallback((index: number) => show([index]), []);
   function compare() {
+    if (compareFonts) {
+      compareFonts();
+      return;
+    }
     if (pick.count === 2)
       show(pick.spans.flatMap(([a, b]) => (b - a === 2 ? [a, a + 1] : [a])));
   }
@@ -132,6 +140,7 @@ export function Grid({
         p,
         pages.groups,
         closed,
+        Card !== Tile ? 210 : undefined,
       ),
     [
       pages,
@@ -437,7 +446,10 @@ export function Grid({
         if (e.key === " " && (pick.focus || strip)) {
           e.preventDefault();
           if (!e.repeat) open(pick.focus?.index ?? current);
-        } else if (e.key.toLowerCase() === "c" && pick.count === 2) {
+        } else if (
+          e.key.toLowerCase() === "c" &&
+          (compareFonts ? pick.count >= 2 && pick.count <= 6 : pick.count === 2)
+        ) {
           e.preventDefault();
           compare();
         }
@@ -776,7 +788,7 @@ export function Grid({
           </div>
         ) : (
           <div className="surface" style={{ minWidth: tableWidth }}>
-            {list && <ListHead prefs={p} change={change} />}
+            {list && Card === Tile && <ListHead prefs={p} change={change} />}
             <div
               className="canvas"
               style={
@@ -827,7 +839,7 @@ export function Grid({
                     }}
                   >
                     {item ? (
-                      <Tile
+                      <Card
                         highlight={highlight}
                         index={i}
                         item={item}

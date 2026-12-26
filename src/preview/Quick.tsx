@@ -62,6 +62,7 @@ function nativeWindow() {
     ? getCurrentWindow()
     : undefined;
 }
+const FontPreview = lazy(() => import("../fonts/FontPreview"));
 const Document = lazy(() => import("./Document"));
 function Info({ a }: { a: Asset }) {
   return (
@@ -552,6 +553,10 @@ export default function Quick({
             <div className="pv-fallback">Opening…</div>
           ) : pair && !both ? (
             <div className="pv-fallback">Choose two images to compare.</div>
+          ) : a && /^(TTF|OTF|WOFF2?)$/.test(a.format) ? (
+            <Suspense fallback={null}>
+              <FontPreview key={a.id} id={a.id} />
+            </Suspense>
           ) : mode === "image" ? (
             held.map((asset, i) => (
               <Picture

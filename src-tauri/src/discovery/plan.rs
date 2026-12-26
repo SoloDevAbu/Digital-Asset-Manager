@@ -258,6 +258,64 @@ impl Builder<'_> {
                     format!("id IN (SELECT asset FROM metadata WHERE {pred})")
                 }
             }
+            Family | Style | Designer | Manufacturer | Script => {
+                let column = match field {
+                    Family => "family",
+                    Style => "style",
+                    Designer => "designer",
+                    Manufacturer => "manufacturer",
+                    _ => "script",
+                };
+                let pred = self.pattern(column, v, r.op)?;
+                if field == Script {
+                    format!("id IN (SELECT asset FROM font_scripts JOIN font_faces USING(asset) WHERE version=1 AND {pred})")
+                } else {
+                    format!("id IN (SELECT asset FROM font_faces WHERE version=1 AND {pred})")
+                }
+            }
+            Character => {
+                ensure!(r.op == Op::Eq, "Choose a character or Unicode code point");
+                let cp = if v.chars().count() == 1 {
+                    v.chars().next().unwrap()
+                } else {
+                    v.strip_prefix("U+")
+                        .or_else(|| v.strip_prefix("u+"))
+                        .and_then(|s| u32::from_str_radix(s, 16).ok())
+                        .and_then(char::from_u32)
+                        .context("Enter one character or U+0041")?
+                };
+                self.put((cp as u32).to_string());
+                "id IN (SELECT asset FROM font_faces WHERE version=1 AND EXISTS(SELECT 1 FROM json_each(details,'$.ranges') WHERE CAST(? AS INTEGER) BETWEEN json_extract(value,'$[0]') AND json_extract(value,'$[1]')))".into()
+            }
+            Variable | Mono => {
+                ensure!(r.op == Op::Eq, "Choose true or false");
+                let col = if field == Variable {
+                    "variable"
+                } else {
+                    "mono"
+                };
+                self.put(i32::from(positive(v)?).to_string());
+                format!("id IN (SELECT asset FROM font_faces WHERE version=1 AND {col}=?)")
+            }
+            Weight => {
+                ensure!(!cmp.is_empty(), "Choose a weight comparison");
+                let weight = |s: &str| {
+                    s.parse::<u16>()
+                        .ok()
+                        .filter(|n| (1..=1000).contains(n))
+                        .context("Use a font weight from 1 to 1000")
+                };
+                let low = weight(v)?;
+                self.put(low.to_string());
+                let mut pred = format!("weight {cmp} ?");
+                if r.op == Op::Between {
+                    let high = weight(&r.end)?;
+                    ensure!(low <= high, "Invalid weight range");
+                    self.put(high.to_string());
+                    pred.push_str(" AND ?");
+                }
+                format!("id IN (SELECT asset FROM font_faces WHERE version=1 AND {pred})")
+            }
             Ext => self.pattern(
                 "format",
                 &v.trim_start_matches('.').to_ascii_uppercase(),

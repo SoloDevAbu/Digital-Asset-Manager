@@ -1,6 +1,8 @@
 import { Lru } from "../library/resources";
 import {
   Fragment,
+  lazy,
+  Suspense,
   useEffect,
   useLayoutEffect,
   useState,
@@ -73,6 +75,7 @@ function preference(title: string, initial = true) {
   );
 }
 import { PalettePanel } from "../colors/PalettePanel";
+const FontInfo = lazy(() => import("../fonts/FontInfo"));
 function Section({
   title,
   initial = true,
@@ -427,6 +430,18 @@ function Panel({
           <>
             {single && (
               <>
+                {/^(TTF|OTF|WOFF2?)$/.test(single.format) && (
+                  <Section title="Typography">
+                    <Suspense fallback={null}>
+                      <FontInfo
+                        key={single.id}
+                        id={single.id}
+                        format={single.format}
+                        trashed={single.trashed}
+                      />
+                    </Suspense>
+                  </Section>
+                )}
                 <Section title="Asset preview">
                   <div
                     className="photo"

@@ -1,6 +1,7 @@
 import { Saved } from "../discovery/Saved";
 import { useFinder } from "../discovery/store";
 import {
+  Type,
   ChevronDown,
   Clock3,
   Eye,
@@ -123,9 +124,17 @@ export function Sidebar({
       <LibraryMenu lib={lib} settings={settings} action={action} />
       <nav>
         {Object.entries(sections).map(([id, title], i) => {
-          const I = [LayoutGrid, Clock3, Eye, Heart, Inbox, Tag, Star, Trash2][
-            i
-          ];
+          const I = [
+            LayoutGrid,
+            Type,
+            Clock3,
+            Eye,
+            Heart,
+            Inbox,
+            Tag,
+            Star,
+            Trash2,
+          ][i];
           return (
             <button
               key={id}
@@ -135,7 +144,7 @@ export function Sidebar({
             >
               <I size={17} />
               {title}
-              <small>{count(lib?.counts[id])}</small>
+              {id !== "fonts" && <small>{count(lib?.counts[id])}</small>}
             </button>
           );
         })}

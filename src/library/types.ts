@@ -56,7 +56,7 @@ export interface Query {
   scope: string;
   order: Order;
   direction: "asc" | "desc";
-  group: Group;
+  group: Group | "family";
   text: string;
   format: string;
 }
@@ -81,6 +81,7 @@ export const size = (n: number) =>
     : Math.round(n / 1024) + " KB";
 export const sections: Record<string, string> = {
   all: "All Assets",
+  fonts: "Fonts",
   recent: "Recently Added",
   viewed: "Recently Viewed",
   favorites: "Favorites",

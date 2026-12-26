@@ -53,6 +53,9 @@ fn main() -> Result<()> {
         [1000, 10000, 100000, 500000].contains(&count),
         "Unsupported size"
     );
+    if args[3] == "font-profile" {
+        return font_profile(target, count);
+    }
     if args[3] == "profile" {
         ensure!(
             target.join(".dam-fixture").is_file(),
@@ -715,6 +718,61 @@ fn color_profile(target: &Path, n: usize) -> Result<()> {
             times[6], times[11]
         );
         ensure!(hits > 0, "No hits for {name}");
+    }
+    Ok(())
+}
+
+// Time a real, closed catalog produced by the native font workload. Force
+// fresh plans while preserving the ordinary catalog and OS page caches.
+fn font_profile(target: &Path, count: usize) -> Result<()> {
+    ensure!(
+        target.join(".dam-fixture").is_file(),
+        "Use an isolated fixture copy"
+    );
+    let mut lib = library::open(target)?;
+    let indexed: usize =
+        lib.db
+            .query_row("SELECT count(*) FROM font_faces WHERE version=1", [], |r| {
+                r.get(0)
+            })?;
+    ensure!(
+        matches!(count, 1000 | 10000) && indexed == count,
+        "Wrong indexed font count"
+    );
+    for (text, expected) in [
+        ("", count),
+        ("family:\"Fixture 0042\"", 4),
+        ("weight:>=700 mono:true", count / 4),
+        ("script:Latin variable:false", count),
+        ("character:A", count),
+    ] {
+        let query = Query {
+            scope: "fonts".into(),
+            order: "added".into(),
+            group: "family".into(),
+            text: text.into(),
+            ..Default::default()
+        };
+        let mut times = vec![];
+        for _ in 0..20 {
+            lib.view = None;
+            let start = Instant::now();
+            let page = lib.page(query.clone(), 0, 80)?;
+            times.push(start.elapsed());
+            ensure!(
+                page.total == expected
+                    && page.groups.iter().map(|g| g.1).sum::<usize>() == expected,
+                "Wrong count for {text}"
+            );
+            if text.is_empty() {
+                assert_eq!(page.groups.len(), count / 4)
+            }
+        }
+        times.sort();
+        println!(
+            "{count} fonts {text:?} p50 {:?} p95 {:?} peak {:?}",
+            times[10], times[18], times[19]
+        );
     }
     Ok(())
 }
