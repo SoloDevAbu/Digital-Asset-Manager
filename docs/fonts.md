@@ -40,3 +40,22 @@ Test-only files in tests/fonts come from google/fonts (ofl/roboto and ofl/roboto
 ## Release workloads
 
 Run the regular desktop smoke for all four formats. For release profiling generate a new directory with `python scripts/font-fixtures.py /tmp/type-samples` using fontTools. Use the bench-ui release binary and scripts/measure.py as in [performance verification](phase-nine-one-performance.md). Set DAM_PREVIEW_CHECK=type-soak and DAM_NATIVE_TIMEOUT=750. Set DAM_TEST_SOURCE to the first subdirectory for 1,000 faces or the entire directory for 10,000. Use separate writable copies of the 100K and 500K photo fixtures respectively. Once closed, run the release fixtures example with the same library path, the actual imported font count (1000 or 10000) and font-profile. These synthetic small Latin faces exercise grouping and registration churn. Use the licensed fixtures separately for shaping and variable controls.
+
+## Phase 10 measurements
+
+The Linux WebKit release probe used separate writable copies of the photo libraries. The small trial overlapped fixture generation. The 10K run used 10,000 distinct fonts in addition to 500,000 photos. The [PR report](https://github.com/SoloDevAbu/Digital-Asset-Manager/pull/13) records platform checks, prior-version controls and remaining performance misses.
+
+| Metric | 1K + 100K | 10K + 500K |
+|---|---:|---:|
+| Import seconds | 4.45 | 145.88 |
+| Workspace ready ms | 829 | 735 |
+| Family grouping DB p50 / p95 ms | 1.59 / 1.91 | 18.29 / 18.65 |
+| Character lookup DB p50 / p95 ms | 4.01 / 4.16 | 44.23 / 48.23 |
+| Scroll interval p50 / p95 ms | 33 / 71 | 15 / 35 |
+| Preview p50 / p95 ms | 229 / 688 | 155 / 603 |
+| Comparison p50 / p95 ms | 107 / 177 | 78 / 91 |
+| Peak registrations / remaining | 5 / 0 | 6 / 0 |
+| Post-close RSS / PSS MiB | 366.4 / 270.6 | 396.2 / 300.2 |
+| Font tables and indexes bytes | 589824 | 5468160 |
+
+These are synthetic specimens. Registration cleanup was complete, but memory remained above the pre-import idle readings of 303.7 and 303.3 MiB. Complex scripts and larger webfonts can cost more.

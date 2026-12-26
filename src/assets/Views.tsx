@@ -12,6 +12,7 @@ import {
   date,
   size,
   type Asset,
+  type Page,
   type Column,
   type Selection,
   type Update,
@@ -142,7 +143,8 @@ type ItemProps = {
   selected: boolean;
   index: number;
   cache: Thumbs;
-  choose: (s: Selection, e: MouseEvent) => void;
+  source?: Page;
+  choose: (s: Selection, e: MouseEvent, source?: Page) => void;
   edge: number;
   priority: number;
   p: Preferences;
@@ -151,6 +153,7 @@ type ItemProps = {
 };
 export const Tile = memo(function Tile({
   item: a,
+  source,
   highlight,
   selected,
   index,
@@ -206,7 +209,7 @@ export const Tile = memo(function Tile({
       aria-label={a.name}
       className="tile"
       tabIndex={-1}
-      onClick={(e) => choose({ asset: a, index }, e)}
+      onClick={(e) => choose({ asset: a, index }, e, source)}
       onDoubleClick={() => open(index)}
       data-index={index}
       data-trashed={!!a.trashed}

@@ -90,6 +90,32 @@ export class Pages {
       if (i >= 0) page.items[i] = { ...page.items[i], ...changes };
     }
   }
+  // A prepended page may reach the cache before React commits its tiles.
+  // Use the page attached to the click, including its original revision.
+  pinRendered(index: number, page: Page) {
+    const q = this.query;
+    if (
+      q.scope !== "all" ||
+      q.order !== "added" ||
+      q.direction !== "desc" ||
+      q.group ||
+      q.text ||
+      q.format ||
+      q.rules ||
+      this.pinned !== undefined
+    )
+      return false;
+    this.pinned = page.total;
+    if (this.total === page.total && this.cache.peek(index) === page)
+      return false;
+    this.cache.clear();
+    this.fresh = new WeakSet([page]);
+    this.cache.set(index, page);
+    this.revision = page.revision;
+    this.total = page.total;
+    this.publishCount(page.total);
+    return true;
+  }
   invalidate() {
     this.pinned = undefined;
     this.fresh = new WeakSet<Page>();

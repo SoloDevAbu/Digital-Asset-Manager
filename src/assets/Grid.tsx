@@ -116,13 +116,21 @@ export function Grid({
       show(pick.spans.flatMap(([a, b]) => (b - a === 2 ? [a, a + 1] : [a])));
   }
   const choose = useCallback(
-    (s: Selection, e: MouseEvent) => {
+    (s: Selection, e: MouseEvent, source?: import("../library/types").Page) => {
+      if (
+        source &&
+        importing.current &&
+        pages.pinRendered(Math.floor(s.index / PAGE), source)
+      ) {
+        setTotal(source.total);
+        reload((n) => n + 1);
+      }
       ref.current?.focus({ preventScroll: true });
       picks.pick(s, pages.revision, e.shiftKey, e.metaKey || e.ctrlKey);
       point(s.index);
       aim(undefined);
     },
-    [pages, picks],
+    [pages, picks, importing],
   );
   const tilePrefs = useMemo(
     () => p,
@@ -845,6 +853,7 @@ export function Grid({
                         item={item}
                         selected={includes(pick.spans, i)}
                         cache={cache}
+                        source={pages.cache.peek(Math.floor(i / PAGE))}
                         choose={choose}
                         favorite={favorite}
                         open={open}
