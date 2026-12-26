@@ -638,6 +638,10 @@ export function Grid({
   }
   function command(action: string) {
     if (action === "gallery") change({ mode: "Gallery" });
+    else if (action === "editImage" && pick.focus)
+      window.dispatchEvent(
+        new CustomEvent("dam-edit-image", { detail: pick.focus.asset.id }),
+      );
     else if (action === "preview" && pick.focus) open(pick.focus.index);
     else if (action === "compare") compare();
     else if (action === "info") change({ inspector: true });

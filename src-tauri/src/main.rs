@@ -7,6 +7,7 @@ mod color;
 mod color_jobs;
 mod discover_commands;
 mod discovery;
+mod edit;
 mod embedded;
 mod fonts;
 mod import;
@@ -38,6 +39,7 @@ use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
 struct State {
+    editor: edit::Editor,
     review: Mutex<review::Results>,
     colors: color_jobs::Manager,
     viewer: preview::Manager,
@@ -179,6 +181,8 @@ async fn library_action(
         *state.retry.lock().unwrap() = None;
         state.dropped.lock().unwrap().clear();
         *active = next;
+        drop(active);
+        state.editor.clear();
         Ok(info)
     })
     .await
@@ -548,6 +552,10 @@ fn main() {
             organization::cancel_edit,
             review::review_assets,
             organization::export::export_assets,
+            edit::edit_data,
+            edit::edit_preview,
+            edit::edit_release,
+            edit::output::edit_output,
             operations::start_import,
             operations::control_import,
             operations::manage_assets,

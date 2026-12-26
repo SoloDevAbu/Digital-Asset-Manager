@@ -1,3 +1,5 @@
+import { editable, editImage } from "../edit/open";
+import { Crop } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -404,6 +406,16 @@ export default function Quick({
         {a && (
           <>
             <Info a={a} />
+            {!a.trashed && editable(a.format) && (
+              <Icon
+                icon={Crop}
+                label="Edit Image"
+                onClick={() => {
+                  close();
+                  editImage(a.id);
+                }}
+              />
+            )}
             <Rating key={a.id} a={rated ?? a} />
             <div className="pv-more">
               <Icon

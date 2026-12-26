@@ -83,7 +83,7 @@ mod catalog_tests {
         let dir = tempfile::tempdir()?;
         let lib = library::create(dir.path(), "Local")?;
         let root = lib.root.clone();
-        lib.db.execute_batch("DROP TRIGGER font_identity;DROP TABLE font_scripts;DROP TABLE font_faces;PRAGMA user_version=8;CREATE TABLE font_scripts(conflict)")?;
+        lib.db.execute_batch("DROP TABLE image_recipes; DROP TABLE image_lineage; DROP TRIGGER font_identity;DROP TABLE font_scripts;DROP TABLE font_faces;PRAGMA user_version=8;CREATE TABLE font_scripts(conflict)")?;
         drop(lib);
         assert!(library::open(&root).is_err());
         let db = library::writer(&root)?;

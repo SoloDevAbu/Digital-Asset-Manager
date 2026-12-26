@@ -1,6 +1,6 @@
 //! All organization edits are catalog-only. Resolve the original selection
 //! before releasing the reader and recheck its revision inside the writer.
-mod batch;
+pub(crate) mod batch;
 mod edits;
 pub mod export;
 mod metadata;
@@ -54,7 +54,7 @@ pub struct Request {
     pub targets: Vec<i64>,
 }
 impl Request {
-    fn resolve(&mut self, lib: &library::Library) -> Result<(Vec<i64>, Option<i64>)> {
+    pub(crate) fn resolve(&mut self, lib: &library::Library) -> Result<(Vec<i64>, Option<i64>)> {
         ensure!(
             self.ids.len() <= 1000 && self.targets.len() <= 1000,
             "Use a range for large selections"

@@ -83,3 +83,39 @@ if (
   !fonts.stdout?.includes('NATIVE_SMOKE_PASSED {"imported":4')
 )
   throw Error("Native typography check failed");
+
+const editLibrary = resolve(dir, "Editing");
+const editSource = resolve(dir, "EditingSource");
+mkdirSync(editSource);
+copyFileSync(resolve("tests/fixtures/0.jpg"), resolve(editSource, "Photo.jpg"));
+const editSeed = spawnSync(fixtures, [editLibrary, "1000", "photos"], {
+  encoding: "utf8",
+});
+if (editSeed.status !== 0)
+  throw Error(editSeed.stderr || String(editSeed.error));
+const editing = spawnSync(wrapper || binary, wrapper ? [binary] : [], {
+  encoding: "utf8",
+  timeout: 90000,
+  killSignal: "SIGKILL",
+  env: {
+    ...process.env,
+    DAM_TEST_LIBRARY: editLibrary,
+    DAM_TEST_SOURCE: editSource,
+    DAM_PREVIEW_CHECK: "editing",
+  },
+});
+const editReport = [
+  editing.stdout,
+  editing.stderr,
+  editing.error,
+  editing.signal,
+]
+  .filter(Boolean)
+  .join("\n");
+writeFileSync("reports/native-editing.log", editReport);
+console.log(editReport);
+if (
+  editing.status !== 0 ||
+  !editing.stdout?.includes('NATIVE_SMOKE_PASSED {"edited":true')
+)
+  throw Error("Native editor check failed");

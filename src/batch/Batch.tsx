@@ -1,3 +1,4 @@
+import { editImage } from "../edit/open";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowRight, FolderOutput, Tags, TextCursorInput } from "lucide-react";
@@ -379,6 +380,7 @@ export default function Batch({ close }: { close: () => void }) {
       <div className="bt">
         <fieldset disabled={busy}>
           <div className="bt-tabs">
+            <button onClick={() => editImage()}>Process images</button>
             {["Rename", "Organize & describe", "Export originals"].map(
               (label, i) => {
                 const I = [TextCursorInput, Tags, FolderOutput][i];

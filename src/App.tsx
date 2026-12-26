@@ -81,6 +81,7 @@ function Count({ picks }: { picks: Picks }) {
 }
 const FontWorkspace = lazy(() => import("./fonts/Workspace"));
 const Review = lazy(() => import("./batch/Review"));
+const ImageEditor = lazy(() => import("./edit/Editor"));
 const Batch = lazy(() => import("./batch/Batch"));
 function Actions({
   picks,
@@ -184,6 +185,20 @@ export function App() {
       prefs.group,
     ],
   );
+  const [imageId, setEditing] = useState<number>();
+  useEffect(() => {
+    const start = (e: Event) => {
+      if (!session || pending()) {
+        fail("Finish the inspector edit first.");
+        return;
+      }
+      setDialog("");
+      setEditing((old) => old ?? (e as CustomEvent<number>).detail);
+    };
+    window.addEventListener("dam-edit-image", start);
+    return () => window.removeEventListener("dam-edit-image", start);
+  }, [session]);
+  useEffect(() => setEditing(undefined), [session]);
   const Browser = scope === "fonts" ? FontWorkspace : Grid;
   const pages = useMemo(() => new Pages(session, query), [session, query]);
   const currentPages = useRef(pages);
@@ -753,6 +768,19 @@ export function App() {
             <Activity cache={cache} />
             <span>{prefs[sizing(prefs).key]} px</span>
           </footer>
+          {lib && imageId !== undefined && (
+            <Suspense>
+              <ImageEditor
+                key={session}
+                initial={imageId}
+                close={() => setEditing(undefined)}
+                saved={(info) => {
+                  picks.clear();
+                  apply(info);
+                }}
+              />
+            </Suspense>
+          )}
           {dialog === "duplicates" && lib ? (
             <Suspense>
               <Review

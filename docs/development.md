@@ -41,6 +41,8 @@ Use a graphical session or headless Linux runner with D-Bus, WebKit media temp a
 
 ### Performance
 
+Keep the [editor release and browsing probes](image-editing.md#verification) for editing changes. The default desktop check also exercises a real PNG proof and derived import on a disposable library.
+
 Include the [font collection profiles](fonts.md#release-workloads) for typography changes. Keep the native disposable-font smoke on all desktop runners.
 
 Keep all previous workloads and acceptance criteria. Follow [baseline](performance.md), [imports](phase-two-performance.md), [four layouts](phase-three-performance.md), [organization](organization.md), [discovery](discovery.md) and [preview](preview.md). Use comparable release builds and hardware. Record app and WebView CPU, RSS and proportional memory, I/O, frame times, recovery and GPU where available. Report misses and unknowns. Do not treat passing functional tests as proof of timing targets.

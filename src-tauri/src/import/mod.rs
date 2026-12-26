@@ -18,6 +18,7 @@ use std::{
 
 #[derive(Default)]
 pub struct Control {
+    pub derived: Option<(i64, String, String)>,
     pub destination: Option<(String, i64)>,
     paused: Mutex<bool>,
     readers: AtomicUsize,
@@ -205,6 +206,7 @@ pub fn run(
                     &mut batch,
                     &mut report,
                     control.destination.as_ref(),
+                    control.derived.as_ref(),
                 ) {
                     control.set("cancel");
                     return Err(e);

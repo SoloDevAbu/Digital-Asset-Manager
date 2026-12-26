@@ -1,3 +1,5 @@
+import { editable } from "../edit/open";
+import { Crop } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpDown,
@@ -163,6 +165,9 @@ export function Context({
             <>
               {row(ExternalLink, "Open", "gallery")}
               {row(ExternalLink, "Quick preview", "preview")}
+              {!a.trashed &&
+                editable(a.format) &&
+                row(Crop, "Edit Image", "editImage")}
               {row(FolderOpen, "Open with default application", "open")}
               {row(FolderOpen, reveal, "reveal")}
               {row(Info, "Show asset information", "info")}

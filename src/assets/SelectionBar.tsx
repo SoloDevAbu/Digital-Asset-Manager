@@ -1,3 +1,5 @@
+import { editable, editImage } from "../edit/open";
+import { Crop } from "lucide-react";
 import { useState } from "react";
 import {
   Layers,
@@ -81,6 +83,15 @@ export function SelectionBar({
           )}
           {!trashed ? (
             <>
+              {first && amount === 1 && editable(first.format) && (
+                <Icon
+                  label="Edit Image"
+                  icon={Crop}
+                  onClick={() => editImage(first.id)}
+                >
+                  Edit
+                </Icon>
+              )}
               {openBatch && (
                 <Icon
                   icon={Layers}

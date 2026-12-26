@@ -1,5 +1,7 @@
 # Digital Asset Manager
 
+Select a managed JPEG, PNG or WebP and choose **Edit Image**, or use **Batch → Process images**. Save a recipe, create a new library asset or export verified copies. See [image editing and privacy](docs/image-editing.md).
+
 Open **Fonts** to browse families, try variable axes and OpenType features, copy glyphs or compare two to six faces offline. See [typography, search and installation](docs/fonts.md).
 
 A local desktop library for creative assets. Use **Duplicate review** beside Import to verify managed files, check external folders or compare visually similar images. Select assets and choose **Batch** to preview display names, organize metadata or export verified originals. Read [duplicate review, safe cleanup and batch operations](docs/duplicates.md).
