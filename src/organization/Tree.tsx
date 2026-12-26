@@ -379,7 +379,7 @@ function Tree({ kind, manage }: { kind: Kind; manage?: () => void }) {
   const [editor, show] = useState<Entry>(),
     [rename, inline] = useState<number>();
   const ref = useRef<HTMLDivElement>(null);
-  const [scroll, position] = useState(0);
+  const [scrollRow, position] = useState(0);
   const isTree = kind === "folder" || kind === "collection";
   const rows = useRows(
     kind,
@@ -400,7 +400,7 @@ function Tree({ kind, manage }: { kind: Kind; manage?: () => void }) {
       if (start >= rows.total && start) setStart(0);
     }
   }, [rows]);
-  const first = Math.max(0, Math.floor(scroll / height) - 3);
+  const first = Math.max(0, scrollRow - 3);
   function create(parent?: number) {
     show({
       kind,
@@ -497,8 +497,8 @@ function Tree({ kind, manage }: { kind: Kind; manage?: () => void }) {
             className="tree-scroll"
             onScroll={(e) => {
               const y = e.currentTarget.scrollTop;
-              position(y);
               const index = Math.floor(y / height);
+              position(index);
               if (index < start || index + 11 >= start + 96)
                 setStart(Math.max(0, Math.floor(index / 48) * 48 - 16));
             }}

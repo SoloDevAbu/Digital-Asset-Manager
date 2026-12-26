@@ -378,12 +378,20 @@ fn run(s: &State, app: &AppHandle, session: u64, serial: u64, full: bool) -> Res
             if !valid(&s.colors.work.lock().unwrap()) {
                 return Ok(());
             }
-            if s.jobs.load(SeqCst) > 0 || s.task.lock().unwrap().is_some() {
-                std::thread::sleep(Duration::from_millis(12));
-            }
-            let _gate = s.colors.gate.lock().unwrap();
-            if let Some(u) = compute(s, session, &root, &input, false) {
+            // Share the existing decoder gate. Yield after real work,
+            // never while holding the gate or for unchanged queue entries.
+            let update = {
+                let _gate = s.colors.gate.lock().unwrap();
+                if !valid(&s.colors.work.lock().unwrap()) {
+                    return Ok(());
+                }
+                compute(s, session, &root, &input, false)
+            };
+            if let Some(u) = update {
                 batch.push(u);
+                if s.jobs.load(SeqCst) > 0 || s.task.lock().unwrap().is_some() {
+                    std::thread::sleep(Duration::from_millis(12));
+                }
             } else if !full {
                 skipped.push(input.id);
             }

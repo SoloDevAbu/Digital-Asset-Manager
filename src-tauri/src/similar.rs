@@ -58,6 +58,9 @@ pub struct Pair {
     pub member: i64,
     pub distance: u32,
 }
+// Candidate chains are random accesses. Keep the links and the key in
+// the same cache line, even when the vector grows.
+#[repr(align(64))]
 struct Anchor {
     key: Key,
     next: [u32; 8],
@@ -116,16 +119,24 @@ impl Bands {
     fn lookup(&self, key: Key, limit: u32, ignore: &HashSet<(i64, i64)>) -> Option<Pair> {
         let mut best = None;
         let mut bound = limit + 1;
+        // Calculate band offsets once per query, then gather independent
+        // heads before walking any chains. Probe order also breaks ties.
+        let mut buckets = [0; 8];
+        for (bucket, b) in buckets.iter_mut().zip(&self.layout) {
+            *bucket = (key.bits >> b.shift) as usize & b.mask;
+        }
         for change in 0..=self.layout[0].probes {
             if change > 0 && bound <= self.layout.len() as u32 {
                 break;
             }
+            let mut heads = [0; 8];
+            let flip = (1 << change) >> 1;
             for (i, b) in self.layout.iter().enumerate() {
-                if change > b.probes {
-                    continue;
+                if change <= b.probes {
+                    heads[i] = self.heads[b.offset + (buckets[i] ^ flip)];
                 }
-                let band = ((key.bits >> b.shift) as usize & b.mask) ^ ((1 << change) >> 1);
-                let mut idx = self.heads[b.offset + band];
+            }
+            for (i, mut idx) in heads.into_iter().enumerate() {
                 while idx > 0 {
                     let a = &self.anchors[idx as usize - 1];
                     idx = a.next[i];

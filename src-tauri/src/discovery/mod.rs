@@ -116,3 +116,12 @@ impl Rule {
 }
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn reusable_text(text: &str) -> bool {
+    !text.contains(':')
+        || parser::parse(text).is_ok_and(|rules| {
+            rules
+                .iter()
+                .all(|r| !matches!(r.field, Field::Added | Field::Modified | Field::Created))
+        })
+}

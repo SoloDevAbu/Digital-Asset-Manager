@@ -42,7 +42,10 @@ function Raster({
   active: boolean;
   dimensions: (d: [number, number]) => void;
 }) {
-  const [frames, put] = useState<ReturnType<typeof unpack>>([]);
+  const frameKey = [a.id, source.stamp, edge].join(":");
+  const [frames, put] = useState<ReturnType<typeof unpack>>(
+    () => manager.cache.peek(frameKey) ?? [],
+  );
   const [error, fail] = useState(false);
   const [current, step] = useState(0);
   const [play, toggle] = useState(
@@ -74,8 +77,14 @@ function Raster({
           if (alive) fail(true);
         });
     };
-    const t = opened.current ? setTimeout(load, 140) : undefined;
-    if (!opened.current) load();
+    const hit = manager.cache.get(frameKey);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    if (hit) {
+      put(hit);
+      opened.current = true;
+      fail(false);
+    } else if (opened.current) t = setTimeout(load, 140);
+    else load();
     return () => {
       alive = false;
       clearTimeout(t);

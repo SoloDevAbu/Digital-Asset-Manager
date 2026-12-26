@@ -29,6 +29,7 @@ pub struct Library {
     pub db: Connection,
     pub revision: i64,
     pub view: Option<crate::catalog::View>,
+    pub recent: crate::catalog::Recent,
 }
 
 pub fn valid_name(name: &str) -> Result<()> {
@@ -95,6 +96,7 @@ pub fn create(parent: &Path, name: &str) -> Result<Library> {
         db,
         revision: 0,
         view: None,
+        recent: Default::default(),
         _lock: lock,
     })
 }
@@ -164,6 +166,7 @@ pub fn open(root: &Path) -> Result<Library> {
         db,
         revision: 0,
         view: None,
+        recent: Default::default(),
         _lock: lock,
     })
 }

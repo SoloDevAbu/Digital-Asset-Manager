@@ -124,6 +124,10 @@ async fn library_action(
                 }
             }
             "close" => None,
+            #[cfg(feature = "bench-ui")]
+            "open" if std::env::var_os("DAM_SWITCH_BENCH").is_some() => {
+                Some(library::open(sandbox.as_ref().context("Missing fixture")?)?)
+            }
             "open" | "create" => {
                 let create = action == "create";
                 let dialog = rfd::FileDialog::new().set_title(if create {
@@ -195,6 +199,8 @@ async fn page(
         .unwrap()
         .as_ref()
         .map(import::Control::foreground);
+    #[cfg(feature = "bench-ui")]
+    let started = std::time::Instant::now();
     state.latest.fetch_max(request, SeqCst);
     job(&state, move |s| {
         let _reading = foreground;
@@ -222,6 +228,18 @@ async fn page(
             }
             if mapped {
                 lib.db.execute_batch("PRAGMA mmap_size=0")?;
+            }
+            #[cfg(feature = "bench-ui")]
+            if start == 0 && std::env::var_os("DAM_TRACE").is_some() {
+                if let Ok(page) = &result {
+                    let elapsed = started.elapsed();
+                    let bytes = serde_json::to_vec(page)?.len();
+                    println!(
+                        "PAGE request={request} host_us={} encode_probe_us={} bytes={bytes}",
+                        elapsed.as_micros(),
+                        (started.elapsed() - elapsed).as_micros()
+                    );
+                }
             }
             result
         })
@@ -392,6 +410,22 @@ fn main() {
         .on_window_event(operations::event);
     #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
     let builder = builder.on_page_load(|window, payload| {
+        #[cfg(feature = "bench-ui")]
+        if std::env::var_os("DAM_EMPTY_BENCH").is_some() {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                // Require the content process and JS bridge to be live before timing.
+                window.eval(r#"
+                  if (document.querySelector("body[data-control]")) {
+                    const report = message => window.__TAURI_INTERNALS__.invoke("finish_smoke", {report:message});
+                    setTimeout(async () => {
+                      await report("MARK idle");
+                      setTimeout(() => report("{}"), 10000);
+                    }, 6000);
+                  }
+                "#).expect("Start blank WebView probe");
+            }
+            return;
+        }
         if payload.event() == tauri::webview::PageLoadEvent::Finished {
             #[cfg(feature = "bench-ui")]
             window
@@ -400,6 +434,10 @@ fn main() {
             #[cfg(feature = "bench-ui")]
             if std::env::var_os("DAM_TEST_SOURCE").is_some() {
                 window.eval("window.__importBench=true").unwrap();
+            }
+            #[cfg(feature = "bench-ui")]
+            if std::env::var_os("DAM_SWITCH_BENCH").is_some() {
+                window.eval("window.__switchBench=true").unwrap();
             }
             #[cfg(feature = "bench-ui")]
             if std::env::var_os("DAM_COLOR_BENCH").is_some() {
@@ -451,8 +489,29 @@ fn main() {
         let mut isolated = context;
         for window in &mut isolated.config_mut().app.windows {
             window.incognito = true;
+            #[cfg(feature = "bench-ui")]
+            if std::env::var_os("DAM_EMPTY_BENCH").is_some() {
+                window.create = false;
+            }
         }
         isolated
+    };
+    #[cfg(feature = "bench-ui")]
+    let builder = if std::env::var_os("DAM_EMPTY_BENCH").is_some() {
+        builder.setup(|app| {
+            // Keep the normal origin, headers, dimensions and WebKit process.
+            // about:blank can skip creating the content process altogether.
+            tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .on_web_resource_request(|_, response| {
+                    *response.body_mut() = std::borrow::Cow::Borrowed(
+                        b"<!doctype html><html><body data-control></body></html>",
+                    );
+                })
+                .build()?;
+            Ok(())
+        })
+    } else {
+        builder
     };
     builder
         .invoke_handler(tauri::generate_handler![

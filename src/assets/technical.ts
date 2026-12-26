@@ -1,12 +1,25 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { useState, useEffect } from "react";
 import type { Asset } from "../library/types";
+import { Lru, type Thumbs } from "../library/resources";
 import type { Source } from "../preview/resources";
 
 type Report = { values: Record<string, string>; location?: boolean };
 let serial = 0;
-const pdfs = new Map<string, Report>();
+const metadata = new WeakMap<Thumbs, Lru<string, Report>>();
+function pdfCache(owner: Thumbs) {
+  let cache = metadata.get(owner);
+  if (!cache) {
+    cache = new Lru<string, Report>(512 * 1024, (r) =>
+      Math.max(48 * 1024, JSON.stringify(r).length * 2),
+    );
+    metadata.set(owner, cache);
+    owner.onDispose(() => cache?.clear());
+  }
+  return cache;
+}
 async function readPdf(
+  pdfs: Lru<string, Report>,
   session: number,
   id: number,
   signal: AbortSignal,
@@ -25,7 +38,6 @@ async function readPdf(
       signal,
     );
     signal.throwIfAborted();
-    if (pdfs.size >= 12) pdfs.delete(pdfs.keys().next().value!);
     const result = { values };
     pdfs.set(key, result);
     return result;
@@ -33,7 +45,7 @@ async function readPdf(
     if (source.token) void invoke("preview_close", { token: source.token });
   }
 }
-export function useTechnical(session: number, asset?: Asset) {
+export function useTechnical(session: number, owner: Thumbs, asset?: Asset) {
   const [state, set] = useState<{
     report?: Report;
     busy?: boolean;
@@ -63,7 +75,7 @@ export function useTechnical(session: number, asset?: Asset) {
     set({ busy: true });
     const request =
       asset?.format === "PDF"
-        ? readPdf(session, id, signal, job.refresh)
+        ? readPdf(pdfCache(owner), session, id, signal, job.refresh)
         : invoke<Report>("technical", { session, id, ticket, ...job });
     request
       .then((report) => {
@@ -88,7 +100,7 @@ export function useTechnical(session: number, asset?: Asset) {
       clearTimeout(timeout);
       abort();
     };
-  }, [job, id, session]);
+  }, [job, id, session, owner]);
   return {
     ...state,
     load: (refresh = false, location = false) => run({ refresh, location }),

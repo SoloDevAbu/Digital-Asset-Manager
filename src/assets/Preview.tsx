@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useState } from "react";
 import {
   ImageOff,
   FileImage,
@@ -23,7 +23,8 @@ export const Preview = memo(function Preview({
   priority?: number;
 }) {
   const [url, set] = useState<string | null>();
-  useEffect(() => {
+  // Attach cached leases before paint. Misses still enter the bounded queue.
+  useLayoutEffect(() => {
     if (source === null) return;
     let release: (() => void) | undefined;
     set(undefined);

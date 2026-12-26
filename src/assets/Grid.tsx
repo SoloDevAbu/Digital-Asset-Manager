@@ -12,7 +12,7 @@ import {
   type PointerEvent,
 } from "react";
 import { Images, SearchX, ChevronDown, ChevronRight } from "lucide-react";
-import { Pages, PAGE, Thumbs } from "../library/resources";
+import { Pages, PAGE, Thumbs, tracePage } from "../library/resources";
 import {
   type Selection,
   type Asset,
@@ -77,7 +77,7 @@ export function Grid({
   const [retry, reload] = useState(0);
   const [total, setTotal] = useState(0);
   const [ready, setReady] = useState(false);
-  const [, render] = useState(0);
+  const [loaded, render] = useState(0);
   const [closed, collapse] = useState(new Set<string>());
   const [context, menu] = useState<Target>();
   const [target, aim] = useState<{ index: number; extend: boolean }>();
@@ -152,8 +152,14 @@ export function Grid({
       revision,
     ],
   );
+  useLayoutEffect(() => {
+    if (ready) tracePage("commit");
+  }, [ready]);
   const logical = clamp(scroll * flow.scale, flow.length - flow.viewport);
-  const { cells, headers, needed } = flow.window(logical, pages.item);
+  const { cells, headers, needed } = useMemo(
+    () => flow.window(logical, pages.item),
+    [flow, logical, pages, loaded],
+  );
   const offset = scroll - logical;
   const startOf = (c: Cell) => (strip ? c.left : c.top);
   const sizeOf = (c: Cell) => (strip ? c.w : c.h);
@@ -206,6 +212,7 @@ export function Grid({
     return () => observer.disconnect();
   }, [strip, list]);
   useEffect(() => {
+    if (zoom === p.zoom) return;
     const t = setTimeout(() => settle(p.zoom), 130);
     return () => clearTimeout(t);
   }, [p.zoom]);
@@ -622,9 +629,9 @@ export function Grid({
         ?.click();
     else act(action);
   }
+  const size = strip ? p.strip : list ? p.row : zoom;
+  const edge = size * Math.min(2, window.devicePixelRatio || 1);
   const edgeFor = (item: Asset) => {
-    const size = strip ? p.strip : list ? p.row : zoom;
-    const edge = size * Math.min(2, window.devicePixelRatio || 1);
     return item.preview != null && item.preview < 0
       ? edge <= 128
         ? 128
@@ -691,7 +698,10 @@ export function Grid({
           const n = strip
             ? e.currentTarget.scrollLeft
             : e.currentTarget.scrollTop;
-          if (flow.needsWindow(scroll, n)) scrollTo(n);
+          if (flow.needsWindow(scroll, n)) {
+            cache.scrolling();
+            scrollTo(n);
+          }
           if (context) menu(undefined);
         }}
         onWheel={(e) => {

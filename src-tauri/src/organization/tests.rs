@@ -775,3 +775,37 @@ fn batch_benchmark() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn rename_cancellation_rolls_back_full_fts_chunk() -> Result<()> {
+    let (_dir, mut lib) = fixture(8193)?;
+    let db = &mut lib.db;
+    db.execute_batch("INSERT INTO name_parts(rowid,name) SELECT id,name FROM assets;")?;
+    let ids = (1..=8193).collect::<Vec<_>>();
+    let edit = req(json!({"action":"batchRename","data":{"template":"Newtitle-{n}","first":1}}));
+    let mut reached = false;
+    let result = write(db, &edit, &ids, None, |pct| {
+        if pct > 25 && pct < 95 {
+            reached = true;
+            anyhow::bail!("Cancelled");
+        }
+        Ok(())
+    });
+    assert!(reached && result.is_err());
+    for sql in [
+        "SELECT count(*) FROM edits",
+        "SELECT count(*) FROM original_names",
+        "SELECT count(*) FROM assets WHERE name LIKE 'Newtitle%'",
+        "SELECT count(*) FROM search WHERE search MATCH 'Newtitle'",
+        "SELECT count(*) FROM name_parts WHERE name_parts MATCH 'Newtitle'",
+    ] {
+        assert_eq!(db.query_row(sql, [], |r| r.get::<_, i64>(0))?, 0);
+    }
+    for sql in [
+        "SELECT count(*) FROM search WHERE search MATCH 'Clip'",
+        "SELECT count(*) FROM name_parts WHERE name_parts MATCH 'Clip'",
+    ] {
+        assert_eq!(db.query_row(sql, [], |r| r.get::<_, i64>(0))?, 8193);
+    }
+    Ok(())
+}

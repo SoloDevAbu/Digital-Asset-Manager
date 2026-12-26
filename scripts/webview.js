@@ -189,9 +189,25 @@
       }),
     );
   }
-  const diagnostics = {};
+  const diagnostics = {},
+    firstResult = {},
+    stages = {};
+  function distribution(values) {
+    const sorted = values.slice().sort((a, b) => a - b);
+    return {
+      n: sorted.length,
+      p50: sorted[Math.floor(sorted.length / 2)],
+      p95: sorted[Math.ceil(sorted.length * 0.95) - 1],
+      peak: sorted.at(-1),
+    };
+  }
   async function results(value) {
     const start = performance.now();
+    const marks = {};
+    if (window.__searchBench)
+      window.__pageStage = (name) => {
+        marks[name] = performance.now();
+      };
     typeSearch(value);
     while (find(".grid-scroll")?.dataset.search !== value || !find(".tile")) {
       if (performance.now() - start > 12000)
@@ -205,7 +221,24 @@
     }
     await frame();
     const elapsed = performance.now() - start;
-    if (window.__searchBench) (diagnostics[value] ??= []).push(elapsed);
+    if (window.__searchBench) {
+      delete window.__pageStage;
+      (diagnostics[value] ??= []).push(elapsed);
+      firstResult[value] ??= elapsed;
+      let previous = start;
+      for (const key of [
+        "debounced",
+        "invoke",
+        "response",
+        "commit",
+        "visible",
+      ]) {
+        const time = key === "visible" ? start + elapsed : marks[key];
+        if (time === undefined || time < previous) break;
+        (stages[key] ??= []).push(time - previous);
+        previous = time;
+      }
+    }
     return elapsed;
   }
   async function searchCheck(capture = false) {
@@ -332,6 +365,10 @@
     await sleep(15000);
     await send(
       JSON.stringify({
+        firstResult,
+        stageDeltas: Object.fromEntries(
+          Object.entries(stages).map(([key, v]) => [key, distribution(v)]),
+        ),
         perTerm: Object.fromEntries(
           Object.entries(diagnostics).map(([k, v]) => [k, summary(v)]),
         ),
@@ -688,6 +725,32 @@
     await sleep(5000);
     await mark("idle");
     await sleep(10000);
+    if (window.__switchBench) {
+      const durations = [];
+      for (let i = 0; i < 24; i++) {
+        if (i % 6 === 0) await mark("reopen-" + i);
+        find('[aria-label="Select library"]').click();
+        const menu = await wait(".libraries .popup");
+        const close = [...menu.querySelectorAll("button")].find((b) =>
+          b.textContent.includes("Close library"),
+        );
+        if (!close) throw Error("Missing close command");
+        close.click();
+        await wait(".welcome");
+        const before = performance.now();
+        [...document.querySelectorAll(".welcome button")]
+          .find((b) => b.textContent.includes("Open library"))
+          .click();
+        (await wait(".tile")).click();
+        await wait(".details dl");
+        await ready();
+        durations.push(performance.now() - before);
+      }
+      await mark("switch-recovery");
+      await sleep(15000);
+      await send(JSON.stringify({ reopen: distribution(durations) }));
+      return;
+    }
     if (window.__colorBench) {
       await colorProfile();
       return;
@@ -717,13 +780,17 @@
         enter(await wait('[aria-label="Add tags"]'), "During import");
         await wait('[aria-label="Remove During import"]');
       }
-      let frames = 0;
+      const frameTimes = [];
+      let frames = 0,
+        lastFrame = performance.now();
       while (!find('[data-stage="Complete"]')) {
         if (performance.now() - t > 160000) throw new Error("Import timed out");
         const view = find(".grid-scroll");
         view.scrollTop += 20;
         frames++;
-        await frame();
+        const now = await frame();
+        if (now > lastFrame) frameTimes.push(now - lastFrame);
+        lastFrame = now;
       }
       const duration = performance.now() - t;
       const totals = [...document.querySelectorAll(".transfer-numbers b")].map(
@@ -740,6 +807,8 @@
       await send(
         JSON.stringify({
           duration,
+          intervals: distribution(frameTimes),
+          slow: frameTimes.filter((x) => x > 25).length,
           frames,
           fps: (frames * 1000) / duration,
           totals,
@@ -817,6 +886,8 @@
         firstInspectorMs: median(inspector.slice(1, 8)),
         repeatedInspectorMs: median(inspector.slice(8)),
         fps: 1000 / avg(durations),
+        intervals: distribution(durations),
+        slow: durations.filter((x) => x > 25).length,
         p95: durations[Math.floor(0.95 * durations.length)],
         jump: avg(jumps),
         finalIndex: last.dataset.index,

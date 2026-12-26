@@ -1,3 +1,4 @@
+import { tracePage } from "../library/resources";
 import { presets } from "../colors/palette";
 import {
   useSyncExternalStore,
@@ -62,9 +63,15 @@ export function SearchBox({
   useLayoutEffect(() => {
     type((old) => (old.trim() === options.text ? old : options.text));
   }, [options, lib?.session]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (composing || text.trim() === options.text) return;
-    const timer = setTimeout(() => execute(text), text ? prefs.delay : 0);
+    const timer = setTimeout(
+      () => {
+        tracePage("debounced");
+        execute(text);
+      },
+      text ? prefs.delay : 0,
+    );
     return () => clearTimeout(timer);
   }, [text, composing, execute, options, prefs.delay]);
   const [show, toggle] = useState(false);
@@ -72,7 +79,7 @@ export function SearchBox({
   const [data, set] = useState<Suggestions>();
   const root = useRef<HTMLDivElement>(null);
   const { partial, kind, before } = token(text);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!lib || !show) return;
     let live = true;
     const delay = setTimeout(

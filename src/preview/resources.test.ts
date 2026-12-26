@@ -1,3 +1,5 @@
+import { Thumbs } from "../library/resources";
+import { sharedFrames, retire } from "./resources";
 import { expect, it, vi, afterEach } from "vitest";
 import { home, zoom, tier, Frames, unpack } from "./resources";
 import { time } from "./Player";
@@ -35,4 +37,26 @@ it("rejects malformed animation frame lengths", () => {
   expect(() =>
     unpack(new Uint8Array(12).buffer, "application/x-dam-frames"),
   ).toThrow();
+});
+
+it("aborts outstanding frames and retires timers on a library switch", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("fetch", async () => new Response(new Uint8Array(2000)));
+    const cache = new Thumbs(1, 2, 32, 32);
+    const pool = sharedFrames(cache, 32);
+    await pool.fetch("first", "first").request;
+    const task = pool.fetch("next", "next");
+    const signal = pool.active.get("next")!.abort.signal;
+    retire(cache, pool);
+    cache.dispose();
+    await task.request;
+    expect(signal.aborted).toBe(true);
+    expect(pool.cache.peek("first")).toBeUndefined();
+    expect(pool.cache.peek("next")).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

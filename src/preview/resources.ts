@@ -174,13 +174,27 @@ export function zoom(p: Pose, factor: number, x = 0, y = 0) {
 // switch or a thumbnail cache reset cannot revive another library's entries.
 const pools = new WeakMap<
   Thumbs,
-  { mb: number; pool: Frames; timer: number }
+  { mb: number; pool: Frames; timer: number; detach: () => void }
 >();
 export function sharedFrames(owner: Thumbs, mb: number) {
   let entry = pools.get(owner);
   if (!entry || entry.mb !== mb) {
-    entry?.pool.clear();
-    entry = { pool: new Frames((mb * 1024 * 1024) / 4), mb, timer: 0 };
+    if (entry) {
+      clearTimeout(entry.timer);
+      entry.detach();
+      entry.pool.clear();
+    }
+    const pool = new Frames((mb * 1024 * 1024) / 4);
+    entry = {
+      pool,
+      mb,
+      timer: 0,
+      detach: owner.onDispose(() => {
+        clearTimeout(entry!.timer);
+        pool.clear();
+        pools.delete(owner);
+      }),
+    };
     pools.set(owner, entry);
   }
   clearTimeout(entry.timer);
