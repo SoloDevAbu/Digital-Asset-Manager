@@ -730,9 +730,12 @@
       for (let i = 0; i < 24; i++) {
         if (i % 6 === 0) await mark("reopen-" + i);
         find('[aria-label="Select library"]').click();
-        [...document.querySelectorAll(".popup button")]
-          .find((b) => b.textContent.includes("Close library"))
-          .click();
+        const menu = await wait(".libraries .popup");
+        const close = [...menu.querySelectorAll("button")].find((b) =>
+          b.textContent.includes("Close library"),
+        );
+        if (!close) throw Error("Missing close command");
+        close.click();
         await wait(".welcome");
         const before = performance.now();
         [...document.querySelectorAll(".welcome button")]

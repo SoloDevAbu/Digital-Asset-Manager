@@ -1,6 +1,6 @@
 # Phase 9.1 performance and resource checks
 
-The feature set, schema 8, supported formats, extraction versions, app permissions and dependency graph are unchanged. Use the [full verification sequence](development.md) and keep every existing workload. Release trial results and platform checks belong with the PR so their exact revision is identifiable.
+The feature set, schema 8, supported formats, extraction versions, app permissions and dependency graph are unchanged. Use the [full verification sequence](development.md) and keep every existing workload. See the [release measurements](phase-nine-one-results.md) for matched controls and the PR for platform checks on its exact revision.
 
 ## Where time goes
 
@@ -28,7 +28,7 @@ Use the [Linux release probe](performance.md) with the existing launcher. These 
 
 | Environment | Workload |
 | --- | --- |
-| DAM_EMPTY_BENCH=1 | Same instrumented host and incognito window on about:blank. Check that WebKit processes are present. No library or app UI loads. |
+| DAM_EMPTY_BENCH=1 | Same instrumented host, origin, response headers and incognito window. A minimal local HTML response exercises the WebKit content process and JavaScript bridge without loading the application or library. |
 | DAM_SWITCH_BENCH=1 | Close and reopen a disposable photo library 24 times using the UI, select an asset and wait for readiness. Sample four blocks and 15 seconds of recovery. |
 | DAM_SEARCH_BENCH=1 | Standard 12 rounds with first results and input, dispatch, round trip, commit and following-frame deltas. Use soak for 60 rounds. |
 | DAM_TRACE=1 | Add to a separate search run to measure simple parsing and place probes, candidates, general planning, first SQLite step, catalog order and count, host response and an extra JSON encoding probe. |

@@ -412,6 +412,18 @@ fn main() {
     let builder = builder.on_page_load(|window, payload| {
         #[cfg(feature = "bench-ui")]
         if std::env::var_os("DAM_EMPTY_BENCH").is_some() {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                // Require the content process and JS bridge to be live before timing.
+                window.eval(r#"
+                  if (document.querySelector("body[data-control]")) {
+                    const report = message => window.__TAURI_INTERNALS__.invoke("finish_smoke", {report:message});
+                    setTimeout(async () => {
+                      await report("MARK idle");
+                      setTimeout(() => report("{}"), 10000);
+                    }, 6000);
+                  }
+                "#).expect("Start blank WebView probe");
+            }
             return;
         }
         if payload.event() == tauri::webview::PageLoadEvent::Finished {
@@ -479,7 +491,7 @@ fn main() {
             window.incognito = true;
             #[cfg(feature = "bench-ui")]
             if std::env::var_os("DAM_EMPTY_BENCH").is_some() {
-                window.url = tauri::WebviewUrl::External("about:blank".parse().unwrap());
+                window.create = false;
             }
         }
         isolated
@@ -487,13 +499,15 @@ fn main() {
     #[cfg(feature = "bench-ui")]
     let builder = if std::env::var_os("DAM_EMPTY_BENCH").is_some() {
         builder.setup(|app| {
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(6));
-                println!("MARK idle");
-                std::thread::sleep(std::time::Duration::from_secs(10));
-                finish_smoke(handle, "{}".into());
-            });
+            // Keep the normal origin, headers, dimensions and WebKit process.
+            // about:blank can skip creating the content process altogether.
+            tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .on_web_resource_request(|_, response| {
+                    *response.body_mut() = std::borrow::Cow::Borrowed(
+                        b"<!doctype html><html><body data-control></body></html>",
+                    );
+                })
+                .build()?;
             Ok(())
         })
     } else {
