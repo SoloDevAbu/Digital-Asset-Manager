@@ -68,6 +68,7 @@ export class Flow {
     p: Preferences,
     groups: [string, number][],
     closed: Set<string>,
+    private readonly cardHeight?: number,
   ) {
     this.list = p.mode === "List";
     this.horizontal = p.mode === "Gallery";
@@ -82,7 +83,9 @@ export class Flow {
       ? p.row - (p.compact ? 6 : 0)
       : this.horizontal
         ? p.strip + Math.min(this.gap, 12)
-        : grid.height;
+        : cardHeight
+          ? cardHeight + this.gap
+          : grid.height;
     this.capacity = this.columns * (this.masonry ? 7 : 1);
     this.unit = this.step * (this.capacity / this.columns);
     this.header = groups.length ? (this.horizontal ? 112 : 40) : 0;
@@ -195,7 +198,7 @@ export class Flow {
             ? this.side
             : this.list
               ? this.step
-              : this.side + this.caption,
+              : (this.cardHeight ?? this.side + this.caption),
         });
       }
       return { cells, height: this.step };
@@ -253,7 +256,16 @@ export class Flow {
     const from = scroll - over,
       to = scroll + this.viewport + over;
     let changed = false;
-    for (const g of this.groups) {
+    // Skip offscreen families without walking thousands of earlier groups.
+    let first = 0,
+      limit = this.groups.length;
+    while (first < limit) {
+      const mid = (first + limit) >>> 1;
+      if (this.at(this.groups[mid].bottom) < from) first = mid + 1;
+      else limit = mid;
+    }
+    for (let index = first; index < this.groups.length; index++) {
+      const g = this.groups[index];
       if (this.at(g.top) > to) break;
       if (this.at(g.bottom) < from) continue;
       if (this.header && this.at(g.body) >= from) headers.push(g);

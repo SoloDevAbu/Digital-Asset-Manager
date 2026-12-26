@@ -23,6 +23,7 @@ pub struct Prepared {
     pub hash: String,
     pub file: Option<NamedTempFile>,
     pub media: Media,
+    pub font: Option<crate::fonts::FaceInfo>,
 }
 fn date(t: std::io::Result<SystemTime>) -> u64 {
     t.ok()
@@ -81,7 +82,19 @@ pub fn copy(path: &Path, dir: &Path, control: &Control, buffer: &mut [u8]) -> Re
         "Source changed during import"
     );
     file.as_file().sync_data()?;
+    let font = if media.mime.starts_with("font/") {
+        let _permit = crate::fonts::GATE.lock().unwrap();
+        control.check()?;
+        let face = crate::fonts::load(file.path())
+            .and_then(|data| crate::fonts::parse(&data, &|| control.check()))
+            .ok();
+        control.check()?;
+        face
+    } else {
+        None
+    };
     Ok(Prepared {
+        font,
         name,
         ext,
         bytes,

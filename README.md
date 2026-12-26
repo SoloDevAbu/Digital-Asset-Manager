@@ -1,5 +1,7 @@
 # Digital Asset Manager
 
+Open **Fonts** to browse families, try variable axes and OpenType features, copy glyphs or compare two to six faces offline. See [typography, search and installation](docs/fonts.md).
+
 A local desktop library for creative assets. Use **Duplicate review** beside Import to verify managed files, check external folders or compare visually similar images. Select assets and choose **Batch** to preview display names, organize metadata or export verified originals. Read [duplicate review, safe cleanup and batch operations](docs/duplicates.md).
 
 Open **Search by color** to index a library, combine visual filters or save color smart folders. Expand **Color palette** to inspect, copy and export swatches. Use the eyedropper in image preview. See [color discovery and recovery](docs/colors.md). Phase 7 adds the [metadata inspector](docs/metadata.md) with local notes, annotations, custom fields and editable licensing information. Phase 6 adds quick preview and image comparison to Grid, Masonry, List and Gallery. Search, advanced filters and smart folders work offline. The app supports managed file and folder imports, Trash and restoration, creating, opening, closing and restoring libraries, browsing assets, prefix search, format filtering, sorting, ratings, favorites and inspection. The first view offers **New library** and **Open library**. Choose a parent folder when creating a library and the folder containing `library.json` when opening one. The library selector includes information and Close library.

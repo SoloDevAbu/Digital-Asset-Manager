@@ -170,6 +170,7 @@ impl Query {
     fn group_by(&self) -> Result<&'static str> {
         Ok(match self.group.as_str(){
             ""=>"NULL","format"=>"format",
+            "family"=>"coalesce((SELECT nullif(family,'') FROM font_faces WHERE asset=assets.id AND version=1),'Unidentified fonts')",
             "added"=>"CASE WHEN added>0 THEN coalesce(strftime('%Y-%m',added,'unixepoch'),'Unknown') ELSE 'Unknown' END",
             "modified"=>"CASE WHEN modified>0 THEN coalesce(strftime('%Y-%m',modified,'unixepoch'),'Unknown') ELSE 'Unknown' END",
             "bytes"=>"CASE WHEN bytes<1048576 THEN '1 Under 1 MB' WHEN bytes<10485760 THEN '2 1–10 MB' WHEN bytes<104857600 THEN '3 10–100 MB' ELSE '4 100 MB and over' END",
@@ -281,6 +282,7 @@ impl Library {
             "trashed=0"
         }];
         match q.scope.as_str() {
+            "fonts"=>conditions.push("format IN ('TTF','OTF','WOFF','WOFF2')"),
             "unorganized"=>conditions.push("folder IS NULL AND NOT EXISTS(SELECT 1 FROM asset_collections WHERE asset=assets.id)"),
             "unrated"=>conditions.push("id NOT IN (SELECT asset FROM ratings)"),
             "viewed"=>conditions.push("id IN (SELECT asset FROM viewed)"),

@@ -3,6 +3,15 @@ export const fields = {
   name: "Filename",
   type: "Asset type",
   ext: "Extension",
+  family: "Font family",
+  style: "Font style",
+  weight: "Font weight",
+  variable: "Variable font",
+  mono: "Monospaced",
+  script: "Unicode script",
+  character: "Supports character",
+  designer: "Font designer",
+  manufacturer: "Font manufacturer",
   size: "File size",
   width: "Width",
   height: "Height",
@@ -88,8 +97,8 @@ export function operators(f: Field): Op[] {
     return ["eq", "within", "gt", "ge", "lt", "le", "between", "empty"];
   if (["width", "height", "rating", "size", "ratio", "resolution"].includes(f))
     return ["eq", "gt", "ge", "lt", "le", "between", "empty"];
-  if (["color", "palette", "dominant"].includes(f)) return ["eq"];
-  if (["brightness", "saturation"].includes(f))
+  if (["character", "color", "palette", "dominant"].includes(f)) return ["eq"];
+  if (["weight", "brightness", "saturation"].includes(f))
     return ["eq", "gt", "ge", "lt", "le", "between"];
   if (choices[f]) return ["eq"];
   return ["eq", "contains", "starts", "ends", "empty"];
@@ -97,6 +106,8 @@ export function operators(f: Field): Op[] {
 export const choices: Partial<Record<Field, string[]>> = {
   type: ["image", "video", "audio", "document", "font", "archive"],
   orientation: ["landscape", "portrait", "square"],
+  mono: ["true", "false"],
+  variable: ["true", "false"],
   favorite: ["true", "false"],
   grayscale: ["true", "false"],
   temperature: ["warm", "cool", "neutral"],

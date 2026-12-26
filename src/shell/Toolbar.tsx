@@ -125,29 +125,35 @@ export function Toolbar({
             />
           </>
         )}
-        <div className="modes">
-          {modes.map((mode, i) => (
-            <Icon
-              key={mode}
-              label={mode + " view"}
-              icon={[LayoutGrid, Columns3, List, GalleryHorizontal][i]}
-              aria-pressed={prefs.mode === mode}
-              onClick={() => change({ mode })}
+        {query.scope === "fonts" ? (
+          <strong>By family</strong>
+        ) : (
+          <>
+            <div className="modes">
+              {modes.map((mode, i) => (
+                <Icon
+                  key={mode}
+                  label={mode + " view"}
+                  icon={[LayoutGrid, Columns3, List, GalleryHorizontal][i]}
+                  aria-pressed={prefs.mode === mode}
+                  onClick={() => change({ mode })}
+                />
+              ))}
+            </div>
+            <i className="divider" />
+            <input
+              className="zoom"
+              type="range"
+              aria-label="Thumbnail size"
+              title="Thumbnail size"
+              min={min}
+              max={max}
+              step={step}
+              value={prefs[key]}
+              onChange={(e) => change({ [key]: +e.target.value })}
             />
-          ))}
-        </div>
-        <i className="divider" />
-        <input
-          className="zoom"
-          type="range"
-          aria-label="Thumbnail size"
-          title="Thumbnail size"
-          min={min}
-          max={max}
-          step={step}
-          value={prefs[key]}
-          onChange={(e) => change({ [key]: +e.target.value })}
-        />
+          </>
+        )}
         <div className="spacer" />
         {lib && (
           <Icon
@@ -180,7 +186,13 @@ export function Toolbar({
                 Advanced filters
               </button>
               <strong>File format</strong>
-              {["", ...(lib?.formats || [])].map((f) => (
+              {[
+                "",
+                ...(lib?.formats || []).filter(
+                  (f) =>
+                    query.scope !== "fonts" || /^(TTF|OTF|WOFF2?)$/.test(f),
+                ),
+              ].map((f) => (
                 <button
                   key={f}
                   onClick={() => {
@@ -209,22 +221,26 @@ export function Toolbar({
             <SortOptions prefs={prefs} change={change} close={close} />
           )}
         </Menu>
-        <Menu
-          label="Group by"
-          trigger={
-            <>
-              <Layers3 />
-              {prefs.group && <span>{groups[prefs.group]}</span>}
-            </>
-          }
-        >
-          {(close) => (
-            <GroupOptions prefs={prefs} change={change} close={close} />
-          )}
-        </Menu>
-        <Menu label="View preferences" trigger={<PreferencesIcon />}>
-          {() => <ViewOptions prefs={prefs} change={change} />}
-        </Menu>
+        {query.scope !== "fonts" && (
+          <>
+            <Menu
+              label="Group by"
+              trigger={
+                <>
+                  <Layers3 />
+                  {prefs.group && <span>{groups[prefs.group]}</span>}
+                </>
+              }
+            >
+              {(close) => (
+                <GroupOptions prefs={prefs} change={change} close={close} />
+              )}
+            </Menu>
+            <Menu label="View preferences" trigger={<PreferencesIcon />}>
+              {() => <ViewOptions prefs={prefs} change={change} />}
+            </Menu>
+          </>
+        )}
       </div>
     </>
   );

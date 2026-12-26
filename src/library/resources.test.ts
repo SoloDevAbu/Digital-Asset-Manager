@@ -75,3 +75,37 @@ it("prioritizes promoted visible thumbnails and cancels deferred work", async ()
     vi.useRealTimers();
   }
 });
+
+it("pins the tile the user saw when import prepends before React commits", async () => {
+  const invoke = vi.fn(async (_cmd: string, args: { snapshot?: number }) => ({
+    total: args.snapshot ?? 10032,
+    revision: 4,
+    items: [{ id: args.snapshot ? 7 : 39 }],
+  }));
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+  const pages = new Pages(1, {
+    scope: "all",
+    order: "added",
+    direction: "desc",
+    group: "",
+    text: "",
+    format: "",
+  });
+  invoke.mockResolvedValueOnce({
+    total: 10000,
+    revision: 3,
+    items: [{ id: 7 }],
+  });
+  const rendered = await pages.read(0);
+  pages.invalidate();
+  await pages.read(0);
+  expect(pages.item(0)?.id).toBe(39);
+  expect(pages.pinRendered(0, rendered)).toBe(true);
+  expect(pages.item(0)?.id).toBe(7);
+  expect(pages.readCount()).toBe(10000);
+  expect(pages.revision).toBe(3);
+  for (let i = 1; i <= 13; i++) await pages.read(i);
+  expect((await pages.read(0)).items[0].id).toBe(7);
+  pages.invalidate();
+  expect((await pages.read(0)).items[0].id).toBe(39);
+});

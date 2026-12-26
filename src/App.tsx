@@ -79,6 +79,7 @@ function Count({ picks }: { picks: Picks }) {
   const { count: n } = usePick(picks);
   return <span>{count(n)} selected</span>;
 }
+const FontWorkspace = lazy(() => import("./fonts/Workspace"));
 const Review = lazy(() => import("./batch/Review"));
 const Batch = lazy(() => import("./batch/Batch"));
 function Actions({
@@ -171,7 +172,7 @@ export function App() {
       scope,
       order: prefs.order,
       direction: prefs.direction,
-      group: prefs.group,
+      group: scope === "fonts" ? ("family" as const) : prefs.group,
     }),
     [
       options,
@@ -183,6 +184,7 @@ export function App() {
       prefs.group,
     ],
   );
+  const Browser = scope === "fonts" ? FontWorkspace : Grid;
   const pages = useMemo(() => new Pages(session, query), [session, query]);
   const currentPages = useRef(pages);
   currentPages.current = pages;
@@ -625,22 +627,30 @@ export function App() {
                     Opening library…
                   </div>
                 ) : lib ? (
-                  <Grid
-                    restore={finder.scroll}
-                    liveTotal={lib.counts.all}
-                    importing={importing}
-                    picks={picks}
-                    prefs={prefs}
-                    change={change}
-                    act={manage}
-                    update={update}
-                    directImport={setDialog}
-                    onImport={() => setDialog("import")}
-                    key={JSON.stringify([session, query])}
-                    pages={pages}
-                    cache={cache}
-                    revision={revision}
-                  />
+                  <Suspense
+                    fallback={<div className="empty">Opening fonts…</div>}
+                  >
+                    <Browser
+                      restore={finder.scroll}
+                      liveTotal={lib.counts.all}
+                      importing={importing}
+                      picks={picks}
+                      prefs={prefs}
+                      change={change}
+                      act={manage}
+                      update={update}
+                      directImport={setDialog}
+                      onImport={() => setDialog("import")}
+                      key={
+                        scope === "fonts"
+                          ? session
+                          : JSON.stringify([session, query])
+                      }
+                      pages={pages}
+                      cache={cache}
+                      revision={revision}
+                    />
+                  </Suspense>
                 ) : (
                   <div className="empty welcome">
                     <div className="illustration">

@@ -593,6 +593,141 @@
     await sleep(10000);
     await send(JSON.stringify(metrics));
   }
+  async function typography(benchmark) {
+    const nav = (name) =>
+      [...document.querySelectorAll("nav button")]
+        .find((el) => el.textContent.startsWith(name))
+        .click();
+    const until = async (fn, ms = 12000) => {
+      const t = performance.now();
+      while (!fn()) {
+        if (performance.now() - t > ms)
+          throw Error("Font workspace timeout: " + String(fn).slice(0, 120));
+        await sleep(20);
+      }
+    };
+    const count = () =>
+      [...document.fonts].filter((face) => face.family.startsWith("DAMFace"))
+        .length;
+    if (benchmark) {
+      await sleep(5000);
+      await mark("idle");
+      await sleep(10000);
+    }
+    await mark("font-import");
+    const start = performance.now();
+    await importFiles();
+    await until(
+      () => find('[data-stage="Complete"]'),
+      benchmark ? 600000 : 30000,
+    );
+    const imported = +find(".transfer-numbers b").textContent.replace(
+      /\D/g,
+      "",
+    );
+    const duration = performance.now() - start;
+    if (benchmark ? ![1000, 10000].includes(imported) : imported !== 4)
+      throw Error("Unexpected fonts imported " + imported);
+    find('[aria-label="Dismiss import"]').click();
+    await mark("font-browse");
+    const open = performance.now();
+    nav("Fonts");
+    const first = await wait(".font-card [data-specimen]");
+    const readyMs = performance.now() - open;
+    const tile = (i) => find('.font-card [data-index="' + i + '"]');
+    const grid = find(".font-space .grid-scroll");
+    if (!benchmark) {
+      for (let i = 0; i < 4; i++) {
+        await wait('.font-card [data-index="' + i + '"] [data-specimen]');
+        if (
+          !tile(i)
+            .querySelector("[data-specimen]")
+            .style.fontFamily.startsWith("DAMFace")
+        )
+          throw Error("Font fallback");
+      }
+      if (count() !== 4) throw Error("Expected four registered specimens");
+    }
+    const intervals = [],
+      previews = [],
+      comparisons = [];
+    let peak = count();
+    if (benchmark) {
+      await mark("font-scroll");
+      let prev = performance.now();
+      for (let i = 0; i < 400; i++) {
+        grid.scrollTop = ((grid.scrollHeight - grid.clientHeight) * i) / 399;
+        await frame();
+        const t = performance.now();
+        intervals.push(t - prev);
+        prev = t;
+        peak = Math.max(peak, count());
+      }
+      grid.scrollTop = 0;
+      await wait('.font-card [data-index="0"] [data-specimen]');
+      await mark("font-text");
+      const box = find(".font-space textarea");
+      for (let i = 0; i < 120; i++) {
+        Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value",
+        ).set.call(box, "New type " + i);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        await frame();
+      }
+      await until(() => tile(0)?.textContent.includes("New type 119"));
+    }
+    await mark("font-preview");
+    for (let i = 0; i < (benchmark ? 12 : 1); i++) {
+      const t = performance.now();
+      const item = tile(i % 2);
+      item.click();
+      item.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await wait(".type-preview [data-specimen]");
+      previews.push(performance.now() - t);
+      const glyphs = [...document.querySelectorAll(".type-tabs button")].find(
+        (b) => b.textContent.startsWith("Glyphs"),
+      );
+      glyphs.click();
+      await wait(".type-glyph-grid button");
+      key("Escape");
+      await until(() => !find(".type-preview"));
+      await frame();
+    }
+    tile(0).click();
+    tile(1).dispatchEvent(
+      new MouseEvent("click", { ctrlKey: true, bubbles: true }),
+    );
+    await mark("font-compare");
+    for (let i = 0; i < (benchmark ? 12 : 1); i++) {
+      const t = performance.now();
+      (await wait(".font-primary:enabled")).click();
+      await until(
+        () =>
+          document.querySelectorAll(".font-pairs [data-specimen]").length === 2,
+      );
+      comparisons.push(performance.now() - t);
+      find('[aria-label="Close comparison"]').click();
+      await until(() => !find(".font-compare"));
+    }
+    nav("All Assets");
+    await wait('[data-scope="all"]');
+    await until(() => !count());
+    await mark("font-recovery");
+    if (benchmark) await sleep(15000);
+    await send(
+      JSON.stringify({
+        imported,
+        duration,
+        readyMs,
+        peak,
+        registrations: count(),
+        scroll: intervals.length ? distribution(intervals) : null,
+        previews: distribution(previews),
+        comparisons: distribution(comparisons),
+      }),
+    );
+  }
   try {
     await wait(".tile");
     if (!find(".mode-Grid .tile"))
@@ -609,6 +744,10 @@
     while (!find(".tile[aria-selected=true]")) await frame();
     const selection = performance.now() - start;
     await wait(".details dl");
+    if (["fonts", "type-soak"].includes(window.previewMode)) {
+      await typography(window.previewMode === "type-soak");
+      return;
+    }
     if (window.runPreviewCheck) {
       await window.runPreviewCheck({
         mark,

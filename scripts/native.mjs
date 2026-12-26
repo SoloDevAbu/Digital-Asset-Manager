@@ -46,3 +46,40 @@ console.log(output);
 if (result.status !== 0 || !result.stdout?.includes("NATIVE_SMOKE_PASSED")) {
   throw new Error("Native webview did not complete the setup check");
 }
+
+// Use the same probe with another disposable library and only licensed font files.
+const fontLibrary = resolve(dir, "Typography");
+const fontSource = resolve(dir, "Fonts");
+mkdirSync(fontSource);
+for (const name of [
+  "Roboto.ttf",
+  "RobotoItalic.woff2",
+  "RobotoMono.woff",
+  "Serif.otf",
+])
+  copyFileSync(resolve("tests/fonts", name), resolve(fontSource, name));
+const seed = spawnSync(fixtures, [fontLibrary, "1000", "photos"], {
+  encoding: "utf8",
+});
+if (seed.status !== 0) throw Error(seed.stderr || String(seed.error));
+const fonts = spawnSync(wrapper || binary, wrapper ? [binary] : [], {
+  encoding: "utf8",
+  timeout: 90000,
+  killSignal: "SIGKILL",
+  env: {
+    ...process.env,
+    DAM_TEST_LIBRARY: fontLibrary,
+    DAM_TEST_SOURCE: fontSource,
+    DAM_PREVIEW_CHECK: "fonts",
+  },
+});
+const typography = [fonts.stdout, fonts.stderr, fonts.error, fonts.signal]
+  .filter(Boolean)
+  .join("\n");
+writeFileSync("reports/native-fonts.log", typography);
+console.log(typography);
+if (
+  fonts.status !== 0 ||
+  !fonts.stdout?.includes('NATIVE_SMOKE_PASSED {"imported":4')
+)
+  throw Error("Native typography check failed");

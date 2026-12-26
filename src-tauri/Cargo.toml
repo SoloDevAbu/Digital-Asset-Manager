@@ -32,6 +32,10 @@ palette = {version = "0.7.7", default-features = false, features = ["std"] }
 moxcms = "0.8.2"
 image_hasher = "4.0.1"
 regex = "1"
+unicode-script = "0.5.9"
+ttf-parser = {version="0.25.1",default-features=false,features= ["std", "opentype-layout", "variable-fonts"] }
+brotli-decompressor = "6.4.2"
+flate2 = "1"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

@@ -41,6 +41,8 @@ Use a graphical session or headless Linux runner with D-Bus, WebKit media temp a
 
 ### Performance
 
+Include the [font collection profiles](fonts.md#release-workloads) for typography changes. Keep the native disposable-font smoke on all desktop runners.
+
 Keep all previous workloads and acceptance criteria. Follow [baseline](performance.md), [imports](phase-two-performance.md), [four layouts](phase-three-performance.md), [organization](organization.md), [discovery](discovery.md) and [preview](preview.md). Use comparable release builds and hardware. Record app and WebView CPU, RSS and proportional memory, I/O, frame times, recovery and GPU where available. Report misses and unknowns. Do not treat passing functional tests as proof of timing targets.
 
 Keep 100K startup under 2 s, idle CPU below 1%, near-zero idle I/O, idle and browsing RAM under 150 and 300 MB where feasible, scrolling and pan near 60 FPS, selection, tag completion and thumbnail feedback under 50 ms, indexed search and cached preview under 100 ms and common indexed filters under 150 ms.

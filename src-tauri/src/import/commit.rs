@@ -25,6 +25,9 @@ fn insert(db: &Connection, id: i64, f: &Prepared) -> Result<()> {
             m.mime,
             if m.preview { "ready" } else { "original only" }
         ])?;
+    if m.mime.starts_with("font/") {
+        crate::fonts::store(db, id, f.font.as_ref())?;
+    }
     db.prepare_cached("INSERT INTO positions VALUES('added',?1,?2),('untagged',?1,?2)")?
         .execute(params![-id - 1, id])?;
     db.prepare_cached("INSERT INTO search(rowid,name,asset) VALUES(?,?,?)")?

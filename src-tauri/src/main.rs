@@ -8,6 +8,7 @@ mod color_jobs;
 mod discover_commands;
 mod discovery;
 mod embedded;
+mod fonts;
 mod import;
 mod library;
 mod manage;
@@ -41,6 +42,8 @@ struct State {
     colors: color_jobs::Manager,
     viewer: preview::Manager,
     inspector: embedded::Manager,
+    font_scan: AtomicU64,
+    font_requests: Mutex<std::collections::HashSet<(u64, u64)>>,
     drafting: std::sync::atomic::AtomicBool,
     organizing: std::sync::atomic::AtomicBool,
     cancel_edit: Arc<std::sync::atomic::AtomicBool>,
@@ -169,6 +172,7 @@ async fn library_action(
         state.session.store(session, SeqCst);
         state.viewer.clear();
         state.inspector.clear();
+        state.font_scan.store(0, SeqCst);
         state.colors.reset(session);
         *state.review.lock().unwrap() = review::Results::default();
         state.latest.store(0, SeqCst);
@@ -525,6 +529,13 @@ fn main() {
             page,
             detail,
             metadata_pending,
+            fonts::commands::cancel_font,
+            fonts::commands::font_info,
+            fonts::commands::font_bytes,
+            fonts::commands::font_choices,
+            fonts::commands::index_fonts,
+            fonts::commands::stop_fonts,
+            fonts::commands::font_installer,
             embedded::technical,
             embedded::cancel_technical,
             embedded::copy_text,
