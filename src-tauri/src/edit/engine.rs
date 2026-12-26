@@ -1,9 +1,9 @@
 //! V1 order: orientation and sRGB, crop, resize, flip, rotation, tone,
 //! sharpening and blur, watermark, flatten if JPEG, then encode.
-use super::codec::Source;
 use anyhow::{bail, ensure, Context, Result};
 use image::{imageops as ops, Pixel, Rgba, RgbaImage as Pixels};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
 pub struct Recipe {
@@ -249,29 +249,38 @@ fn rotate(mut img: Pixels, angle: f32, bg: Rgba<u8>, check: Check) -> Result<Pix
     Ok(out)
 }
 pub fn render(
-    src: &Source,
+    pixels: Cow<'_, Pixels>,
+    original: Size,
     r: &Recipe,
     stamp: Option<&Pixels>,
     preview: bool,
     check: Check,
 ) -> Result<(Pixels, Size)> {
-    let ([x, y, w, h], size, final_size) = r.geometry(src.size)?;
+    let ([x, y, w, h], size, final_size) = r.geometry(original)?;
     let scale = if preview {
         factor(final_size, 1280)
     } else {
         1.
     };
-    let (iw, ih) = src.img.dimensions();
+    let (iw, ih) = pixels.dimensions();
     let cv = |a: u32, b: u32, n: u32| (a as u64 * b as u64 / n as u64) as u32;
-    let (l, t) = (cv(x, iw, src.size.0), cv(y, ih, src.size.1));
-    let mut img = ops::crop_imm(
-        &src.img,
-        l,
-        t,
-        (cv(x + w, iw, src.size.0) - l).max(1),
-        (cv(y + h, ih, src.size.1) - t).max(1),
-    )
-    .to_image();
+    let (l, t) = (cv(x, iw, original.0), cv(y, ih, original.1));
+    // Full-resolution renders own the decode. Only previews borrow a cached
+    // buffer. Release any uncropped original before allocating the resampler.
+    let mut img = if (w, h) == original {
+        pixels.into_owned()
+    } else {
+        let region = ops::crop_imm(
+            pixels.as_ref(),
+            l,
+            t,
+            (cv(x + w, iw, original.0) - l).max(1),
+            (cv(y + h, ih, original.1) - t).max(1),
+        )
+        .to_image();
+        drop(pixels);
+        region
+    };
     check()?;
     img = resize(img, scaled(size, scale))?;
     if r.flip_x {

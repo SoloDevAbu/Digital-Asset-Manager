@@ -24,15 +24,19 @@ fn transform_bounds_and_pixels() -> Result<()> {
     r.crop = Some([2, 1, 5, 3]);
     r.angle = 90.;
     let src = sample(10, 6);
-    let (img, sz) = engine::render(&src, &r, None, false, &|| Ok(()))?;
+    let (img, sz) = engine::render(Cow::Borrowed(&src.img), src.size, &r, None, false, &|| {
+        Ok(())
+    })?;
     assert_eq!(sz, (3, 5));
     assert_eq!(img.get_pixel(0, 0), src.img.get_pixel(2, 3));
     r.flip_x = true;
     r.flip_y = true;
     assert_eq!(
-        engine::render(&src, &r, None, false, &|| Ok(()))?
-            .0
-            .get_pixel(0, 0),
+        engine::render(Cow::Borrowed(&src.img), src.size, &r, None, false, &|| Ok(
+            ()
+        ))?
+        .0
+        .get_pixel(0, 0),
         src.img.get_pixel(6, 1)
     );
     r.crop = None;
@@ -73,15 +77,33 @@ fn watermark_alpha_and_cancel() -> Result<()> {
     r.format = "png".into();
     let src = sample(10, 10);
     let mark = RgbaImage::from_pixel(2, 2, Rgba([255, 0, 0, 255]));
-    let (img, _) = engine::render(&src, &r, Some(&mark), false, &|| Ok(()))?;
+    let (img, _) = engine::render(
+        Cow::Borrowed(&src.img),
+        src.size,
+        &r,
+        Some(&mark),
+        false,
+        &|| Ok(()),
+    )?;
     assert_eq!(img[(7, 7)], mark[(0, 0)]);
     assert_eq!(img[(9, 9)], src.img[(9, 9)]);
     assert_eq!(img[(0, 0)][3], 0);
-    assert!(engine::render(&src, &r, Some(&mark), false, &|| anyhow::bail!("cancelled")).is_err());
+    assert!(engine::render(
+        Cow::Borrowed(&src.img),
+        src.size,
+        &r,
+        Some(&mark),
+        false,
+        &|| anyhow::bail!("cancelled")
+    )
+    .is_err());
     r.mark = "off".into();
     r.format = "jpg".into();
     assert_eq!(
-        engine::render(&src, &r, None, false, &|| Ok(()))?.0[(0, 0)],
+        engine::render(Cow::Borrowed(&src.img), src.size, &r, None, false, &|| Ok(
+            ()
+        ))?
+        .0[(0, 0)],
         Rgba([255; 4])
     );
     Ok(())
@@ -203,7 +225,8 @@ fn edit_benchmark() -> Result<()> {
         r.mode = "long".into();
         r.width = width / 2;
         let start = Instant::now();
-        let (pixels, size) = engine::render(&src, &r, None, false, &|| Ok(()))?;
+        let (pixels, size) =
+            engine::render(Cow::Owned(src.img), src.size, &r, None, false, &|| Ok(()))?;
         eprintln!("{} -> {:?} {:?}", width, size, start.elapsed());
         for format in ["jpg", "png", "webp"] {
             r.format = format.into();
@@ -235,7 +258,8 @@ fn edit_benchmark() -> Result<()> {
         for i in 0..n {
             let src = codec::decode(&files[i % 16], None, false)?;
             r.brightness = (i % 49) as f32 - 24.;
-            let (img, _) = engine::render(&src, &r, None, false, &|| Ok(()))?;
+            let (img, _) =
+                engine::render(Cow::Owned(src.img), src.size, &r, None, false, &|| Ok(()))?;
             bytes += codec::encode(&img, None, &r, &|| Ok(()))?.len();
         }
         eprintln!(
@@ -254,7 +278,15 @@ fn bounded_intermediate_and_privacy_defaults() -> Result<()> {
     r.mode = "exact".into();
     r.width = 1;
     r.height = 32000;
-    assert!(engine::render(&sample(32000, 1), &r, None, false, &|| Ok(())).is_err());
+    assert!(engine::render(
+        Cow::Owned(sample(32000, 1).img),
+        (32000, 1),
+        &r,
+        None,
+        false,
+        &|| Ok(())
+    )
+    .is_err());
     Ok(())
 }
 #[test]
@@ -306,5 +338,35 @@ fn catalog_round_trip_and_pause() -> Result<()> {
         },
     )?;
     assert_eq!(data["recipes"][0]["name"], "Example");
+    Ok(())
+}
+
+#[test]
+fn reuse_decode_without_mutating_preview() -> Result<()> {
+    for crop in [None, Some([0, 0, 128, 90]), Some([10, 6, 80, 64])] {
+        let src = sample(128, 90);
+        let mut r = defaults();
+        r.format = "png".into();
+        r.exposure = 0.35;
+        r.flip_y = true;
+        r.crop = crop;
+        let render = |img| engine::render(img, src.size, &r, None, false, &|| Ok(()));
+        let original = src.img.clone();
+        let (cached, _) = render(Cow::Borrowed(&src.img))?;
+        assert_eq!(original, src.img);
+        let ptr = original.as_ptr();
+        let (owned, _) = render(Cow::Owned(original))?;
+        if cached.dimensions() == src.size {
+            assert_eq!(owned.as_ptr(), ptr);
+        }
+        assert_eq!(cached, owned);
+        for format in ["jpg", "png", "webp"] {
+            r.format = format.into();
+            assert_eq!(
+                codec::encode(&cached, None, &r, &|| Ok(()))?,
+                codec::encode(&owned, None, &r, &|| Ok(()))?
+            );
+        }
+    }
     Ok(())
 }

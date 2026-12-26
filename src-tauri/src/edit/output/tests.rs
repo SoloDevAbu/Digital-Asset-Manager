@@ -47,7 +47,14 @@ fn derivative_reopens_without_changing_source() -> Result<()> {
     r.width = 130;
     r.format = "png".into();
     let original = codec::decode(bytes, None, false)?;
-    let (img, _) = engine::render(&original, &r, None, false, &|| Ok(()))?;
+    let (img, _) = engine::render(
+        Cow::Owned(original.img),
+        original.size,
+        &r,
+        None,
+        false,
+        &|| Ok(()),
+    )?;
     let out = codec::encode(&img, None, &r, &|| Ok(()))?;
     let key = storage::hex(Sha256::new_with_prefix(&out));
     let child = save(&root, id, &r, "copy.png", &out, &key)?;

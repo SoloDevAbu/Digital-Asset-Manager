@@ -392,18 +392,27 @@ export function Grid({
     }
   }, [target, next]);
   const large = strip && current >= 0 ? pages.item(current) : undefined;
+  const previousStage = useRef<number | null>(null);
   useEffect(() => {
+    const previous = previousStage.current;
+    previousStage.current = strip && large ? current : null;
     if (!strip || !large) return;
-    let stops: ((() => void) | undefined)[] = [];
-    const timer = setTimeout(() => {
-      stops = [current - 1, current + 1].map((i) => {
-        const neighbor = pages.item(i);
-        if (neighbor?.preview != null)
-          return cache.load(neighbor.preview, 1440, 0, () => {});
-      });
-    }, 160);
+    // The usual 160 ms dwell exceeds a single arrow-key step. Warm only
+    // the next image in the direction of travel, at background priority.
+    const step = previous === null ? 0 : current - previous;
+    const stops: ((() => void) | undefined)[] = [];
+    const timers = [-1, 1].map((delta) =>
+      setTimeout(
+        () => {
+          const neighbor = pages.item(current + delta);
+          if (neighbor?.preview != null)
+            stops.push(cache.load(neighbor.preview, 1440, 0, () => {}));
+        },
+        step === delta ? 24 : 160,
+      ),
+    );
     return () => {
-      clearTimeout(timer);
+      timers.forEach((timer) => clearTimeout(timer));
       stops.forEach((stop) => stop?.());
     };
   }, [cache, large, current, strip, pages]);

@@ -4,7 +4,11 @@ use crate::{
     operations,
     organization::{batch, export, Request},
 };
-use std::{io::Write, sync::Arc};
+use std::{
+    io::Write,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tauri::{ipc::Channel, AppHandle};
 
 #[cfg(test)]
@@ -119,6 +123,8 @@ fn process(
     let (mut done, mut skipped, mut written, mut total_bytes) = (0usize, 0, 0, 0u64);
     let mut failed = vec![];
     let mut child = None;
+    let mut last_update = Instant::now();
+    let mut reported = 0;
     while let Some(row) = rows.next()? {
         if c.check().is_err() {
             break;
@@ -136,8 +142,14 @@ fn process(
                 let _gate = s.editor.cache.lock().unwrap();
                 c.check()?;
                 let src = codec::decode(&read(file(&root, &tx, id)?)?, None, false)?;
-                let (img, _) = engine::render(&src, &r, mark.as_ref(), false, &|| c.check())?;
-                drop(src.img);
+                let (img, _) = engine::render(
+                    Cow::Owned(src.img),
+                    src.size,
+                    &r,
+                    mark.as_ref(),
+                    false,
+                    &|| c.check(),
+                )?;
                 codec::encode(&img, src.exif.as_deref(), &r, &|| c.check())?
             };
             ensure!(
@@ -178,11 +190,20 @@ fn process(
             }
         }
         done += 1;
-        let _ = progress.send(done);
+        // Small images can finish faster than the WebView can paint progress.
+        // The summary still includes every file, even when cancelled.
+        if done == 1 || last_update.elapsed() >= Duration::from_millis(100) {
+            let _ = progress.send(done);
+            last_update = Instant::now();
+            reported = done;
+        }
         if failed.len() >= 1000 {
             break;
         }
         std::thread::yield_now();
+    }
+    if done != reported {
+        let _ = progress.send(done);
     }
     Ok(
         json!({"done":done,"written":written,"bytes":total_bytes,"skipped":skipped,"failed":failed,"child":child,"cancelled":c.check().is_err(),"limited":failed.len()>=1000}),

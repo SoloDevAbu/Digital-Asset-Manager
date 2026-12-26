@@ -10,6 +10,7 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     io::Read,
     path::{Path, PathBuf},
     sync::{
@@ -200,39 +201,46 @@ pub async fn edit_preview(
         check()?;
         let proof = mode == "proof";
         let full;
-        let src = if proof {
+        let (pixels, original, exif) = if proof {
             full = codec::decode(&source(s, session, id)?, None, false)?;
-            &full
+            (Cow::Owned(full.img), full.size, full.exif.as_deref())
         } else {
             if !matches!(&*cache,Some((a,b,_)) if *a==session&&*b==id) {
                 let image = codec::decode(&source(s, session, id)?, Some(1600), false)?;
                 check()?;
                 *cache = Some((session, id, image))
             }
-            &cache.as_ref().unwrap().2
+            let src = &cache.as_ref().unwrap().2;
+            (Cow::Borrowed(&src.img), src.size, src.exif.as_deref())
         };
         let mut header = vec![];
         let bytes = if mode == "before" {
-            for v in [src.size.0, src.size.1, src.size.0, src.size.1, 0] {
+            for v in [original.0, original.1, original.0, original.1, 0] {
                 header.extend(v.to_le_bytes())
             }
             let mut out = vec![];
-            image::DynamicImage::ImageRgba8(src.img.clone())
-                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)?;
+            image::ImageEncoder::write_image(
+                image::codecs::png::PngEncoder::new(&mut out),
+                pixels.as_raw(),
+                pixels.width(),
+                pixels.height(),
+                image::ExtendedColorType::Rgba8,
+            )?;
             out
         } else {
             let mark = stamp(&recipe, &png, |n| source(s, session, n))?;
-            let (img, size) = engine::render(src, &recipe, mark.as_ref(), !proof, &check)?;
+            let (img, size) =
+                engine::render(pixels, original, &recipe, mark.as_ref(), !proof, &check)?;
             let mut settings = recipe.clone();
             if !proof {
                 settings.target = 0
             }
-            let out = codec::encode(&img, src.exif.as_deref(), &settings, &check)?;
+            let out = codec::encode(&img, exif, &settings, &check)?;
             let estimate = out.len() as f64 * (size.0 as f64 * size.1 as f64)
                 / (img.width() as f64 * img.height() as f64);
             for v in [
-                src.size.0,
-                src.size.1,
+                original.0,
+                original.1,
                 size.0,
                 size.1,
                 estimate.round() as u32,
