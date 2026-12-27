@@ -31,7 +31,10 @@ pub fn event(window: &Window, event: &WindowEvent) {
             let _ = window.emit("library-drop", (kind, point));
         }
         WindowEvent::CloseRequested { api, .. } => {
-            if state.drafting.load(SeqCst) || state.organizing.load(SeqCst) {
+            if state.board_dirty.load(SeqCst)
+                || state.drafting.load(SeqCst)
+                || state.organizing.load(SeqCst)
+            {
                 api.prevent_close();
                 let _ = window.emit("pending-edit", ());
                 return;
@@ -58,7 +61,7 @@ pub(crate) fn reserve(s: &State, session: u64, ctrl: Arc<Control>) -> Result<(Pa
         Ok((lib.root.clone(), Lease(s)))
     })
 }
-fn choose(mode: &str, state: &State) -> Result<Option<Sources>> {
+pub(crate) fn choose(mode: &str, state: &State) -> Result<Option<Sources>> {
     #[cfg(any(feature = "bench-ui", feature = "native-smoke"))]
     if mode == "files" || mode == "folders" {
         let path =

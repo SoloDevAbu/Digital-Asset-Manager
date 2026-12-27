@@ -2,6 +2,7 @@
     not(any(debug_assertions, feature = "native-smoke", feature = "bench-ui")),
     windows_subsystem = "windows"
 )]
+mod boards;
 mod catalog;
 mod color;
 mod color_jobs;
@@ -46,6 +47,7 @@ struct State {
     inspector: embedded::Manager,
     font_scan: AtomicU64,
     font_requests: Mutex<std::collections::HashSet<(u64, u64)>>,
+    board_dirty: std::sync::atomic::AtomicBool,
     drafting: std::sync::atomic::AtomicBool,
     organizing: std::sync::atomic::AtomicBool,
     cancel_edit: Arc<std::sync::atomic::AtomicBool>,
@@ -156,7 +158,9 @@ async fn library_action(
             .lock()
             .map_err(|_| anyhow::anyhow!("Library unavailable"))?;
         ensure!(
-            state.task.lock().unwrap().is_none() && !state.organizing.load(SeqCst),
+            !state.board_dirty.load(SeqCst)
+                && state.task.lock().unwrap().is_none()
+                && !state.organizing.load(SeqCst),
             "Wait for the library operation to finish or cancel the import"
         );
         let session = state.session.load(SeqCst) + 1;
@@ -552,6 +556,10 @@ fn main() {
             organization::cancel_edit,
             review::review_assets,
             organization::export::export_assets,
+            boards::board_command,
+            boards::board_pending,
+            boards::files::board_import,
+            boards::files::board_export,
             edit::edit_data,
             edit::edit_preview,
             edit::edit_release,

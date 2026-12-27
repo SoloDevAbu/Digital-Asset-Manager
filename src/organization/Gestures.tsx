@@ -205,17 +205,22 @@ export function Gestures({ viewed }: { viewed: (n: number) => void }) {
           ) {
             const kind = dest.dataset.drop as Kind,
               id = Number(dest.dataset.id);
-            void live.current.edit(
-              branch
-                ? {
-                    kind: branch,
-                    action: "move",
-                    id: Number(item.dataset.id),
-                    parent: before ? Number(dest.dataset.parent) || null : id,
-                    before: before ? id : null,
-                  }
-                : { ...assignment(kind, id), ...frozen },
-            );
+            if (dest.dataset.drop === "board")
+              window.dispatchEvent(
+                new CustomEvent("dam-board-drop", { detail: frozen }),
+              );
+            else
+              void live.current.edit(
+                branch
+                  ? {
+                      kind: branch,
+                      action: "move",
+                      id: Number(item.dataset.id),
+                      parent: before ? Number(dest.dataset.parent) || null : id,
+                      before: before ? id : null,
+                    }
+                  : { ...assignment(kind, id), ...frozen },
+              );
           }
         }
         stop();

@@ -167,7 +167,7 @@ fn transactional_upgrade() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let lib = library::create(tmp.path(), "Lab")?;
     let root = lib.root.clone();
-    lib.db.execute_batch("DROP TABLE image_lineage;DROP TABLE image_recipes;PRAGMA user_version=9;CREATE TABLE image_lineage(bad)")?;
+    lib.db.execute_batch("DROP TABLE board_items; DROP TABLE boards; DROP TABLE image_lineage;DROP TABLE image_recipes;PRAGMA user_version=9;CREATE TABLE image_lineage(bad)")?;
     drop(lib);
     assert!(library::open(&root).is_err());
     let db = library::writer(&root)?;
@@ -181,7 +181,7 @@ fn transactional_upgrade() -> Result<()> {
     assert_eq!(
         lib.db
             .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?,
-        10
+        11
     );
     Ok(())
 }

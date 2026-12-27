@@ -728,6 +728,144 @@
       }),
     );
   }
+  async function boardCheck(soak) {
+    if (soak) {
+      await mark("idle");
+      await sleep(10000);
+    }
+    (await wait('[data-drop="board"]')).click();
+    const session = Number((await wait(".mb-root")).dataset.session);
+    const db = (request) =>
+      window.__TAURI_INTERNALS__.invoke("board_command", { session, request });
+    const times = [];
+    const button = async (label) =>
+      (await wait('.mb-root [aria-label="' + label + '"]')).click();
+    const saved = async () => {
+      const t = performance.now();
+      while (find(".mb-status")?.textContent !== "Saved") {
+        if (find(".mb-message") || performance.now() - t > 30000)
+          throw Error(find(".mb-message")?.textContent || "Board save stalled");
+        await sleep(20);
+      }
+    };
+    const counts = soak ? [100, 1000, 5000, 10000] : [4];
+    for (const n of counts) {
+      await mark("board-" + n);
+      const name = "Study " + n;
+      const id = await db({ action: "create", name });
+      const cols = Math.ceil(Math.sqrt(n));
+      const changes = Array.from({ length: n }, (_, i) => ({
+        uid: "node" + i,
+        layer: i,
+        x: ((i % cols) - cols / 2) * 132,
+        y: (Math.floor(i / cols) - cols / 2) * 104,
+        w: 120,
+        h: 94,
+        angle: i % 5,
+        kind: ["note", "rect", "ellipse", "text"][i % 4],
+        fill: ["#f7ca91", "#1c4955", "#8799df", "#e4dcca"][i % 4],
+        ink: "#191919",
+        text: "Plate " + i,
+        opacity: 1,
+        size: 15,
+      }));
+      await db({
+        action: "save",
+        id,
+        expected: 0,
+        color: "#ebe6e0",
+        data: { view: { grid: false }, content: true, changes },
+      });
+      const search = await wait(".mb-library input");
+      enter(search, name);
+      const start = performance.now();
+      while (find(".mb-card b")?.textContent !== name) {
+        if (performance.now() - start > 12000)
+          throw Error("Board search stalled");
+        await sleep(20);
+      }
+      const open = async () => {
+        const t = performance.now();
+        find(".mb-card").click();
+        await wait(".mb-surface canvas[data-frames]");
+        return performance.now() - t;
+      };
+      const first = await open();
+      const el = find(".mb-surface canvas");
+      const press = (key, extra = {}) =>
+        el.dispatchEvent(
+          new KeyboardEvent("keydown", { key, bubbles: true, ...extra }),
+        );
+      const frames = [];
+      let last = await frame();
+      for (let i = 0; i < (soak ? 180 : 3); i++) {
+        el.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaX: i < 90 ? 5 : -5,
+            deltaY: i < 90 ? 2 : -2,
+            ctrlKey: i % 3 === 0,
+            clientX: 500,
+            clientY: 350,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        const t = await frame();
+        frames.push(t - last);
+        last = t;
+      }
+      const keyTime = async (key, extra) => {
+        const t = performance.now();
+        press(key, extra);
+        await frame();
+        await frame();
+        return performance.now() - t;
+      };
+      const all = await keyTime("a", { ctrlKey: true });
+      const move = await keyTime("ArrowRight");
+      const undo = await keyTime("z", { ctrlKey: true });
+      const redo = await keyTime("z", { ctrlKey: true, shiftKey: true });
+      await saved();
+      const persist = performance.now() - last;
+      const idleFrames = el.dataset.frames;
+      await sleep(soak ? 1000 : 90);
+      if (el.dataset.frames !== idleFrames)
+        throw Error("Canvas rendered at idle");
+      await button("Back to boards");
+      await wait(".mb-card");
+      const reopen = await open();
+      if (find(".mb-properties h4")?.textContent !== n + " objects")
+        throw Error("Missing objects");
+      await button("Back to boards");
+      await wait(".mb-card");
+      const result = await db({ action: "open", id });
+      if (
+        result.objects.length !== n ||
+        result.objects[0].x !== changes[0].x + 1
+      )
+        throw Error("Board recovery failed");
+      frames.sort((a, b) => a - b);
+      times.push({
+        n,
+        first,
+        reopen,
+        all,
+        move,
+        undo,
+        redo,
+        persist,
+        median: frames[Math.floor(frames.length / 2)],
+        p95: frames[Math.floor(frames.length * 0.95)],
+        peak: frames.at(-1),
+      });
+    }
+    await button("Close moodboards");
+    if (soak) {
+      await mark("board-recovery");
+      await sleep(15000);
+      await send(JSON.stringify({ boards: times }));
+    }
+  }
   async function imageEditing(soak) {
     const until = async (fn, timeout = 30000) => {
       const start = performance.now();
@@ -846,6 +984,7 @@
       await frame();
       find('[aria-label="Close editor"]').click();
     }
+    if (!soak) await boardCheck(false);
     await mark("edit-recovery");
     if (soak) await sleep(15000);
     await send(
@@ -874,6 +1013,10 @@
     while (!find(".tile[aria-selected=true]")) await frame();
     const selection = performance.now() - start;
     await wait(".details dl");
+    if (window.previewMode === "board-soak") {
+      await boardCheck(true);
+      return;
+    }
     if (["editing", "edit-soak"].includes(window.previewMode)) {
       await imageEditing(window.previewMode === "edit-soak");
       return;
