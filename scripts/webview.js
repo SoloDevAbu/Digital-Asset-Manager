@@ -728,6 +728,136 @@
       }),
     );
   }
+  async function imageEditing(soak) {
+    const until = async (fn, timeout = 30000) => {
+      const start = performance.now();
+      while (!fn()) {
+        if (performance.now() - start > timeout)
+          throw Error(
+            "Editor timeout " +
+              String(fn) +
+              " " +
+              find(".ed-status")?.textContent +
+              " " +
+              find(".ed-summary")?.textContent,
+          );
+        await sleep(20);
+      }
+    };
+    const click = (label) =>
+      [...document.querySelectorAll(".editor button,.bt-tabs button")]
+        .find((b) => b.textContent.trim() === label)
+        .click();
+    const loaded = async () => {
+      await until(
+        () =>
+          find(".ed-frame img")?.naturalWidth &&
+          find(".ed-status")?.textContent.includes("Interactive"),
+      );
+      await find(".ed-frame img").decode();
+    };
+    if (soak) {
+      await mark("idle");
+      await sleep(10000);
+    }
+    await importFiles();
+    await until(() => find('[data-stage="Complete"]'), soak ? 180000 : 30000);
+    const imported = Number(
+      find(".transfer-numbers b").textContent.replace(/\D/g, ""),
+    );
+    find('[aria-label="Dismiss import"]').click();
+    if (soak) {
+      await results("process ext:jpg");
+      toolbar().blur();
+    }
+    const tile = await wait('.tile[data-managed="true"]');
+    tile.click();
+    await mark("edit-open");
+    const start = performance.now();
+    (await wait('[aria-label="Edit Image"]')).click();
+    await loaded();
+    const ready = performance.now() - start;
+    await mark("edit-sliders");
+    const slider = find('[aria-label="Brightness slider"]');
+    const latency = [];
+    for (let i = 0; i < (soak ? 12 : 1); i++) {
+      const old = find(".ed-frame img").src;
+      for (let j = 0; j < 10; j++) {
+        enter(slider, String(j + i));
+        await frame();
+      }
+      const t = performance.now();
+      await until(() => find(".ed-frame img").src !== old);
+      await loaded();
+      latency.push(performance.now() - t);
+    }
+    click("Output");
+    await frame();
+    click("PNG");
+    await sleep(200);
+    await loaded();
+    click("Compression proof");
+    await until(() =>
+      find(".ed-status")?.textContent.includes("Full-resolution"),
+    );
+    click("Save as New Asset");
+    await until(() =>
+      find(".ed-summary")?.textContent.includes("Saved as asset"),
+    );
+    find('[aria-label="Close editor"]').click();
+    await until(() => !find(".editor"));
+    const frames = [];
+    if (soak) {
+      await results("process ext:jpg");
+      toolbar().blur();
+      find(".tile").click();
+      await frame();
+      key("a", { ctrlKey: true, metaKey: true });
+      await frame();
+      (await wait('[aria-label="Batch operations"]')).click();
+      await wait(".bt-tabs");
+      click("Process images");
+      await loaded();
+      click("Output");
+      await frame();
+      await mark("edit-processing");
+      find(".ed-primary").click();
+      await wait(".editor progress");
+      click("Browse");
+      const scroller = find(".grid-scroll");
+      await until(() => find(".ed-mini"));
+      let last = performance.now();
+      while (!find(".ed-summary")) {
+        if (performance.now() - start > 360000)
+          throw Error("Editor batch stalled");
+        scroller.scrollTop += 40;
+        const now = await frame();
+        frames.push(now - last);
+        last = now;
+      }
+      if (
+        !find(".ed-summary p").textContent.startsWith(
+          `${imported} written · 0 skipped · 0 failed`,
+        ) ||
+        !frames.length
+      )
+        throw Error("Batch failed");
+      find(".ed-mini").click();
+      await frame();
+      find('[aria-label="Close editor"]').click();
+    }
+    await mark("edit-recovery");
+    if (soak) await sleep(15000);
+    await send(
+      JSON.stringify({
+        edited: true,
+        imported,
+        ready,
+        latency: distribution(latency),
+        frames: frames.length ? distribution(frames) : null,
+      }),
+    );
+  }
   try {
     await wait(".tile");
     if (!find(".mode-Grid .tile"))
@@ -744,6 +874,10 @@
     while (!find(".tile[aria-selected=true]")) await frame();
     const selection = performance.now() - start;
     await wait(".details dl");
+    if (["editing", "edit-soak"].includes(window.previewMode)) {
+      await imageEditing(window.previewMode === "edit-soak");
+      return;
+    }
     if (["fonts", "type-soak"].includes(window.previewMode)) {
       await typography(window.previewMode === "type-soak");
       return;

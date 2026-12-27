@@ -22,7 +22,7 @@ struct Naming {
     search: Option<Regex>,
     tokens: Regex,
 }
-pub(super) fn portable(name: &str) -> Result<()> {
+pub(crate) fn portable(name: &str) -> Result<()> {
     let key = name
         .split('.')
         .next()
@@ -148,7 +148,7 @@ impl Naming {
         Ok(out)
     }
 }
-pub(super) fn plan(
+pub(crate) fn plan(
     db: &Connection,
     data: &Value,
     ids: &[i64],

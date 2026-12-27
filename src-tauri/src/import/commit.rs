@@ -1,6 +1,6 @@
 use super::{prepare::Prepared, Report};
 use crate::storage;
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
     collections::HashMap,
@@ -44,6 +44,7 @@ pub fn commit(
     batch: &mut Vec<(PathBuf, Prepared)>,
     report: &mut Report,
     destination: Option<&(String, i64)>,
+    derived: Option<&(i64, String, String)>,
 ) -> Result<()> {
     if batch.is_empty() {
         return Ok(());
@@ -94,6 +95,13 @@ pub fn commit(
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     for (id, file) in &saved {
         insert(&tx, *id, file)?;
+        if let Some((source, recipe, digest)) = derived {
+            ensure!(file.hash == *digest, "Staged derivative changed");
+            tx.execute(
+                "INSERT INTO image_lineage(child,source,recipe) VALUES(?,?,?)",
+                params![id, source, recipe],
+            )?;
+        }
         if let Some((kind, target)) = destination {
             let sql = match kind.as_str() {
                 "folder" => "UPDATE assets SET folder=?1 WHERE id=?2",

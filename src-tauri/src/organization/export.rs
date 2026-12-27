@@ -10,7 +10,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-fn destination(path: &Path, root: &Path) -> Result<PathBuf> {
+pub(crate) fn destination(path: &Path, root: &Path) -> Result<PathBuf> {
     storage::folder(path)?;
     let dir = path.canonicalize()?;
     ensure!(
@@ -48,7 +48,7 @@ fn subfolder(db: &Connection, base: &Path, id: i64) -> Result<PathBuf> {
     }
     Ok(path)
 }
-fn available(dir: &Path, name: &str, number: bool) -> Result<Option<PathBuf>> {
+pub(crate) fn available(dir: &Path, name: &str, number: bool) -> Result<Option<PathBuf>> {
     batch::portable(name)?;
     let (stem, ext) = name.rsplit_once('.').context("Missing extension")?;
     for i in 1..=10000 {
@@ -73,7 +73,7 @@ fn available(dir: &Path, name: &str, number: bool) -> Result<Option<PathBuf>> {
     }
     anyhow::bail!("Too many filename collisions")
 }
-fn room(bytes: u64, space: u64) -> Result<()> {
+pub(crate) fn room(bytes: u64, space: u64) -> Result<()> {
     ensure!(bytes <= space, "Not enough free space");
     Ok(())
 }

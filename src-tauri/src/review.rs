@@ -460,7 +460,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let lib = library::create(dir.path(), "Existing")?;
         let root = lib.root.clone();
-        lib.db.execute_batch("DROP TRIGGER font_identity; DROP TABLE font_scripts; DROP TABLE font_faces; DROP TRIGGER reset_identity; DROP TABLE fingerprints;DROP TABLE dismissed;DROP TABLE verified;DROP TABLE prevented;PRAGMA user_version=7; CREATE TABLE dismissed(conflict)")?;
+        lib.db.execute_batch("DROP TABLE image_recipes; DROP TABLE image_lineage; DROP TRIGGER font_identity; DROP TABLE font_scripts; DROP TABLE font_faces; DROP TRIGGER reset_identity; DROP TABLE fingerprints;DROP TABLE dismissed;DROP TABLE verified;DROP TABLE prevented;PRAGMA user_version=7; CREATE TABLE dismissed(conflict)")?;
         drop(lib);
         assert!(library::open(&root).is_err());
         let db = library::writer(&root)?;
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(
             lib.db
                 .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-            9
+            10
         );
         Ok(())
     }
