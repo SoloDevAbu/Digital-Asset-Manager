@@ -1,15 +1,16 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { preview } from "./demo";
+import { openOffline } from "./offline";
 test.use({ viewport: { width: 1360, height: 860 } });
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: true });
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, baseURL }) => {
   const photos = Array.from({ length: 16 }, (_, i) =>
     readFileSync("tests/fixtures/" + i + ".jpg", "base64"),
   );
   await page.addInitScript(preview, { total: 100000, photos });
-  await page.goto("/");
+  await openOffline(page, baseURL!);
   await page.locator(".tile").first().waitFor();
   await page.evaluate((data) => {
     const api = (window as any).__TAURI_INTERNALS__,

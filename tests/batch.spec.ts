@@ -1,10 +1,11 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { preview } from "./demo";
+import { openOffline } from "./offline";
 test.use({ viewport: { width: 1440, height: 960 }, colorScheme: "light" });
 test("offline review, protected cleanup and selection previews", async ({
   page: p,
-  context,
+  baseURL,
 }) => {
   const photos = Array.from({ length: 16 }, (_, i) =>
     readFileSync("tests/fixtures/" + i + ".jpg", "base64"),
@@ -16,7 +17,7 @@ test("offline review, protected cleanup and selection previews", async ({
       body: Buffer.from(photos[0], "base64"),
     }),
   );
-  await p.goto("/");
+  await openOffline(p, baseURL!);
   const button = (name: string) =>
     p.getByRole("button", { name, exact: true }).first();
   await p.locator('[data-index="0"]').click();
@@ -42,7 +43,6 @@ test("offline review, protected cleanup and selection previews", async ({
   await p.locator('[data-index="0"]').click();
   await p.locator('[data-index="11"]').click({ modifiers: ["Shift"] });
   await button("Batch operations").click();
-  await context.setOffline(true);
   await p.getByLabel("Display name pattern").fill("{n} – {name}");
   await p.getByLabel("Prefix", { exact: true }).fill("STUDIO-");
   await expect(p.locator(".bt-scroll")).toContainText("STUDIO-001");
