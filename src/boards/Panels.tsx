@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, type PointerEvent } from "react";
+import { useMemo, useEffect, useState, useRef, type PointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { colord } from "colord";
 import {
@@ -107,7 +107,7 @@ export function Drawer({
     set(undefined);
     if (!drag) return;
     const { clientX: x, clientY: y } = e,
-      r = c.canvas!.getBoundingClientRect();
+      r = c.canvas!.parentElement!.getBoundingClientRect();
     if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
       place(drag, world(c.view, c.point({ x, y })));
     else if (e.currentTarget.contains(document.elementFromPoint(x, y)))
@@ -717,13 +717,18 @@ export function Export({ c, close }: { c: Controller; close: () => void }) {
     [error, fail] = useState("");
   const abort = useRef(new AbortController());
   useEffect(() => () => abort.current.abort(), []);
+  const plan = useMemo(() => {
+    try {
+      return exportPlan(c.scene, scope).bounds;
+    } catch (e) {
+      return String(e);
+    }
+  }, [scope, c]);
   let size = "",
     invalid = false;
   try {
-    const { width, height } = dimensions(
-      exportPlan(c.scene, scope).bounds,
-      scale,
-    );
+    if (typeof plan === "string") throw plan;
+    const { width, height } = dimensions(plan, scale);
     size = width + " × " + height + " px";
   } catch (e) {
     size = String(e);
@@ -743,6 +748,7 @@ export function Export({ c, close }: { c: Controller; close: () => void }) {
           scale,
           format === "png" && alpha ? "transparent" : bg,
           abort.current.signal,
+          c.media,
         )
       )
         close();

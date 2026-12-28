@@ -47,12 +47,15 @@ export function snap(
   const guides: Guide[] = [],
     d = { ...delta };
   const r = 7 / k;
-  const near = scene.index.search({
-    minX: b.minX + d.x - 100 / k,
-    minY: b.minY + d.y - 100 / k,
-    maxX: b.maxX + d.x + 100 / k,
-    maxY: b.maxY + d.y + 100 / k,
-  });
+  const near =
+    scene.selected.size === scene.items.size
+      ? []
+      : scene.index.search({
+          minX: b.minX + d.x - 100 / k,
+          minY: b.minY + d.y - 100 / k,
+          maxX: b.maxX + d.x + 100 / k,
+          maxY: b.maxY + d.y + 100 / k,
+        });
   for (const axis of ["x", "y"] as const) {
     const min = axis === "x" ? "minX" : "minY",
       max = axis === "x" ? "maxX" : "maxY";

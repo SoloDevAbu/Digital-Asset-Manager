@@ -89,7 +89,7 @@ fn board_benchmark() -> Result<()> {
     use std::time::Instant;
     let tmp = tempfile::tempdir()?;
     let mut l = library::create(tmp.path(), "Scale")?;
-    for n in [100, 1000, 5000, 10000] {
+    for n in [100, 1000, 5000, 10000, 20000] {
         let id = run(&mut l, json!({"action":"create","name":"Sample"}))?;
         let changes = save(&id, 0, Value::Array((0..n).map(item).collect()));
         let start = Instant::now();
@@ -108,6 +108,116 @@ fn board_benchmark() -> Result<()> {
         let board = run(&mut l, json!({"action":"open","id":id}))?;
         assert_eq!(board["objects"].as_array().unwrap().len(), n);
         eprintln!("{n} board insert {insert:?}, patch p50 {:?} p95 {:?}, open and serialize {:?}, {} bytes",edits[20],edits[38],{let _=board.to_string();start.elapsed()},board.to_string().len());
+        let start = Instant::now();
+        let response = open_json(&l.db, id.as_i64().unwrap())?;
+        let direct = start.elapsed();
+        assert_eq!(serde_json::from_str::<Value>(&response)?, board);
+        let mut shifted = board["objects"].as_array().unwrap().clone();
+        for obj in &mut shifted {
+            obj["x"] = json!(obj["x"].as_i64().unwrap() + 3)
+        }
+        let mut compact = save(&id, 42, json!([]));
+        compact["data"]["positions"] = Value::Array(
+            board["objects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| json!([a["uid"], a["x"], a["y"]]))
+                .collect(),
+        );
+        let full = save(&id, 41, Value::Array(shifted));
+        let sizes = (full.to_string().len(), compact.to_string().len());
+        let start = Instant::now();
+        run(&mut l, full)?;
+        let all = start.elapsed();
+        let start = Instant::now();
+        run(&mut l, compact)?;
+        eprintln!(
+            "{n} direct IPC {direct:?}, full {all:?}, positions {:?}, bytes {sizes:?}",
+            start.elapsed()
+        );
+        assert_eq!(
+            open(&l.db, id.as_i64().unwrap())?["objects"],
+            board["objects"]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn compact_moves_rollback() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut l = library::create(tmp.path(), "Moves")?;
+    let id = run(&mut l, json!({"action":"create","name":"Study"}))?;
+    let mut value = item(1);
+    value["custom"] = json!({"tags":["preserve me"]});
+    run(&mut l, save(&id, 0, json!([value])))?;
+    let mut change = save(&id, 1, json!([]));
+    for bad in [
+        json!(["item1", 1e9, 2]),
+        json!(["missing", 2, 3]),
+        json!(["item1", null, 2]),
+    ] {
+        change["data"]["positions"] = json!([["item1", 4, 5], bad]);
+        assert!(run(&mut l, change.clone()).is_err());
+        assert_eq!(open(&l.db, 1)?["objects"][0], value);
+    }
+    change["data"]["positions"] = json!([["item1", -0.125, 12.25]]);
+    run(&mut l, change.clone())?;
+    assert!(run(&mut l, change).is_err());
+    value["x"] = json!(-0.125);
+    value["y"] = json!(12.25);
+    assert_eq!(open(&l.db, 1)?["objects"][0], value);
+    Ok(())
+}
+
+#[test]
+fn interrupted_patch_recovery() -> Result<()> {
+    // Simulate process loss without destructors on both sides of COMMIT.
+    if let Some(path) = std::env::var_os("DAM_BOARD_CRASH_FIXTURE") {
+        let path = std::path::PathBuf::from(path);
+        let stage = std::fs::read_to_string(path.join("crash-stage"))?;
+        let mut l = library::open(&path)?;
+        let tx = l.db.transaction()?;
+        tx.execute("UPDATE boards SET revision=revision+1 WHERE id=1", [])?;
+        if stage != "header" {
+            patch(
+                &tx,
+                1,
+                &mut json!({"changes":[],"positions":[["item1",33,44]]}),
+            )?;
+        }
+        if stage == "commit" {
+            tx.commit()?;
+        }
+        std::process::exit(79);
+    }
+    let tmp = tempfile::tempdir()?;
+    let mut l = library::create(tmp.path(), "Interruption")?;
+    let root = l.root.clone();
+    let id = run(&mut l, json!({"action":"create","name":"Study"}))?;
+    run(&mut l, save(&id, 0, json!([item(1)])))?;
+    drop(l);
+    for stage in ["header", "rows", "commit"] {
+        std::fs::write(root.join("crash-stage"), stage)?;
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "boards::tests::interrupted_patch_recovery"])
+            .env("DAM_BOARD_CRASH_FIXTURE", &root)
+            .status()?;
+        assert_eq!(status.code(), Some(79));
+        let l = library::open(&root)?;
+        let body = open(&l.db, 1)?;
+        assert_eq!(body["revision"], if stage == "commit" { 2 } else { 1 });
+        assert_eq!(
+            body["objects"][0]["x"],
+            if stage == "commit" { 33 } else { 250 }
+        );
+        assert!(l
+            .db
+            .prepare("PRAGMA foreign_key_check")?
+            .query([])?
+            .next()?
+            .is_none());
     }
     Ok(())
 }

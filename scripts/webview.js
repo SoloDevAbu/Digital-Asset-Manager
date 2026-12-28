@@ -748,27 +748,85 @@
         await sleep(20);
       }
     };
-    const counts = soak ? [100, 1000, 5000, 10000] : [4];
-    for (const n of counts) {
-      await mark("board-" + n);
-      const name = "Study " + n;
+    // Keep board-soak intact. Run the extended mode with real local fixture files.
+    const lab = window.previewMode === "board-lab";
+    const counts = lab
+      ? [20000, 100, 1000, 5000, 10000, 20000]
+      : soak
+        ? [100, 1000, 5000, 10000]
+        : [4];
+    let photos = [],
+      fonts = [],
+      large = [],
+      importing;
+    for (const [round, n] of counts.entries()) {
+      const kind = lab
+        ? ["import", "photos", "specimens", "references", "overlap", "spread"][
+            round
+          ]
+        : "board";
+      await mark(kind + "-" + n);
+      const name = kind + " study " + n + " items";
       const id = await db({ action: "create", name });
       const cols = Math.ceil(Math.sqrt(n));
-      const changes = Array.from({ length: n }, (_, i) => ({
-        uid: "node" + i,
-        layer: i,
-        x: ((i % cols) - cols / 2) * 132,
-        y: (Math.floor(i / cols) - cols / 2) * 104,
-        w: 120,
-        h: 94,
-        angle: i % 5,
-        kind: ["note", "rect", "ellipse", "text"][i % 4],
-        fill: ["#f7ca91", "#1c4955", "#8799df", "#e4dcca"][i % 4],
-        ink: "#191919",
-        text: "Plate " + i,
-        opacity: 1,
-        size: 15,
-      }));
+      const changes = Array.from({ length: n }, (_, i) => {
+        const a = {
+          uid: "node" + i,
+          layer: i,
+          x: ((i % cols) - cols / 2) * 132,
+          y: (Math.floor(i / cols) - cols / 2) * 104,
+          w: 120,
+          h: 94,
+          angle: i % 5,
+          kind: ["note", "rect", "ellipse", "text"][i % 4],
+          fill: ["#f7ca91", "#1c4955", "#8799df", "#e4dcca"][i % 4],
+          ink: "#191919",
+          text: "Plate " + i,
+          opacity: 1,
+          size: 15,
+        };
+        if (!lab || round === 0) return a;
+        const asset = photos[(i * 53) % photos.length];
+        a.group = "column" + (i % 5);
+        if (kind === "photos") {
+          a.w = 314;
+          a.h = 248;
+          a.x *= 2.5;
+          a.y *= 2.5;
+          const photo = i % 3 === 0 ? large[i % large.length] : asset;
+          a.kind = "asset";
+          a.asset = photo.id;
+          a.text = photo.name;
+        } else if (kind === "specimens") {
+          a.kind = "text";
+          a.font = fonts[i % fonts.length].id;
+          a.text = "Palette " + i + "\nLine and form\nAV fi · Å Ω";
+        } else {
+          if (kind === "spread") {
+            a.x *= 4;
+            a.y *= 4;
+          }
+          if (kind === "overlap") {
+            a.x *= 0.38;
+            a.y *= 0.36;
+            a.opacity = 0.72;
+          }
+          if (i % 7 < 3) {
+            a.kind = "asset";
+            a.asset = asset.id;
+            a.text = asset.name;
+          }
+          if (i % 7 === 3) {
+            a.kind = "palette";
+            a.colors = ["#f3cd99", "#ffeedd", "#386aa8"];
+          }
+          if (i % 7 === 4) {
+            a.kind = "note";
+            a.text = "Heading\nButton " + i;
+          }
+        }
+        return a;
+      });
       await db({
         action: "save",
         id,
@@ -776,6 +834,12 @@
         color: "#ebe6e0",
         data: { view: { grid: false }, content: true, changes },
       });
+      if (lab && round === 0)
+        importing = window.__TAURI_INTERNALS__.invoke("board_import", {
+          session,
+          png: null,
+          dropped: false,
+        });
       const search = await wait(".mb-library input");
       enter(search, name);
       const start = performance.now();
@@ -821,11 +885,45 @@
         await frame();
         return performance.now() - t;
       };
+      if (lab && round === 0) {
+        const report = await importing;
+        if (report.failed || !report.items.length)
+          throw Error("Board import failed");
+        for (const item of report.items.sort((a, b) =>
+          a.name.localeCompare(b.name),
+        )) {
+          if (/^(TTF|OTF|WOFF2?)$/i.test(item.format)) fonts.push(item);
+          else if (item.preview != null) {
+            photos.push(item);
+            if (item.width >= 3840) large.push(item);
+          }
+        }
+        if (photos.length < 16 || !large.length || !fonts.length)
+          throw Error("Expected photo, high-resolution and font fixtures");
+      }
       const all = await keyTime("a", { ctrlKey: true });
       const move = await keyTime("ArrowRight");
       const undo = await keyTime("z", { ctrlKey: true });
       const redo = await keyTime("z", { ctrlKey: true, shiftKey: true });
+      const saveStart = performance.now();
       await saved();
+      const saveWait = performance.now() - saveStart;
+      if (lab) {
+        for (let i = 0; i < 4; i++) {
+          await keyTime("z", { ctrlKey: true });
+          await keyTime("z", { ctrlKey: true, shiftKey: true });
+        }
+        await saved();
+        // Allow image/font work to drain, then retain the idle assertion.
+        let stable = 0,
+          prev;
+        for (let i = 0; i < 200 && stable < 6; i++) {
+          await sleep(100);
+          stable = prev === el.dataset.frames ? stable + 1 : 0;
+          prev = el.dataset.frames;
+        }
+        if (stable < 6) throw Error("Resources did not settle");
+      }
       const persist = performance.now() - last;
       const idleFrames = el.dataset.frames;
       await sleep(soak ? 1000 : 90);
@@ -845,7 +943,17 @@
       )
         throw Error("Board recovery failed");
       frames.sort((a, b) => a - b);
+      if (lab && round === counts.length - 1) {
+        for (let i = 0; i < 8; i++) {
+          await open();
+          await frame();
+          await button("Back to boards");
+          await wait(".mb-card");
+        }
+      }
       times.push({
+        kind,
+        saveWait,
         n,
         first,
         reopen,
@@ -1013,7 +1121,7 @@
     while (!find(".tile[aria-selected=true]")) await frame();
     const selection = performance.now() - start;
     await wait(".details dl");
-    if (window.previewMode === "board-soak") {
+    if (["board-soak", "board-lab"].includes(window.previewMode)) {
       await boardCheck(true);
       return;
     }
@@ -1316,7 +1424,7 @@
     await mark(
       "ERROR " +
         JSON.stringify({
-          message: e.message,
+          message: e.message || String(e),
           scope: grid?.dataset.scope,
           scroll: grid?.scrollTop,
           height: grid?.scrollHeight,
