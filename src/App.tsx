@@ -81,6 +81,7 @@ function Count({ picks }: { picks: Picks }) {
 }
 const FontWorkspace = lazy(() => import("./fonts/Workspace"));
 const Review = lazy(() => import("./batch/Review"));
+const Boards = lazy(() => import("./boards/Workspace"));
 const ImageEditor = lazy(() => import("./edit/Editor"));
 const Batch = lazy(() => import("./batch/Batch"));
 function Actions({
@@ -122,6 +123,16 @@ export function App() {
   const switching = useRef(false);
   const [error, fail] = useState("");
   const [dialog, setDialog] = useState("");
+  const [boardDrop, setBoardDrop] = useState<Record<string, unknown>>();
+  useEffect(() => {
+    function open(e: Event) {
+      if (pending()) return fail("Save or cancel your inspector edit first.");
+      setBoardDrop((e as CustomEvent).detail);
+      setDialog("boards");
+    }
+    window.addEventListener("dam-board-drop", open);
+    return () => window.removeEventListener("dam-board-drop", open);
+  }, []);
   const search = useRef<HTMLInputElement>(null);
 
   const importing = useMemo(() => ({ current: false }), [lib?.session]);
@@ -588,7 +599,7 @@ export function App() {
                   scope={scope}
                   go={go}
                   settings={(s) =>
-                    pending() && s === "duplicates"
+                    pending() && ["duplicates", "boards"].includes(s)
                       ? fail("Save or cancel the inspector edit first.")
                       : setDialog(s)
                   }
@@ -617,7 +628,7 @@ export function App() {
                 prefs={prefs}
                 change={change}
                 settings={(s) =>
-                  pending() && s === "duplicates"
+                  pending() && ["duplicates", "boards"].includes(s)
                     ? fail("Save or cancel the inspector edit first.")
                     : setDialog(s)
                 }
@@ -781,7 +792,22 @@ export function App() {
               />
             </Suspense>
           )}
-          {dialog === "duplicates" && lib ? (
+          {dialog === "boards" && lib ? (
+            <Suspense>
+              <Boards
+                key={session}
+                drop={boardDrop}
+                close={() => {
+                  setBoardDrop(undefined);
+                  setDialog("");
+                }}
+                saved={(info) => {
+                  picks.clear();
+                  apply(info);
+                }}
+              />
+            </Suspense>
+          ) : dialog === "duplicates" && lib ? (
             <Suspense>
               <Review
                 key={session}

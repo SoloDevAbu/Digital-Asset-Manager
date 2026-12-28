@@ -140,6 +140,18 @@ export function Imports({
       "library-drop",
       ({ payload: [kind, pos] }) => {
         cancelAnimationFrame(frame);
+        if (document.querySelector(".mb-surface")) {
+          if (kind === "drop" && pos)
+            window.dispatchEvent(
+              new CustomEvent("dam-board-files", {
+                detail: {
+                  x: pos.x / devicePixelRatio,
+                  y: pos.y / devicePixelRatio,
+                },
+              }),
+            );
+          return;
+        }
         const updateTarget = () => {
           const el =
             pos &&

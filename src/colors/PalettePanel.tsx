@@ -84,6 +84,7 @@ export function ColorActions({ hex }: { hex: string }) {
   );
 }
 let request = 0;
+export const nextPalette = () => ++request;
 export function PalettePanel({ session, id }: { session: number; id: number }) {
   const [data, put] = useState<Palette | null>();
   const [error, fail] = useState(false),
@@ -95,7 +96,7 @@ export function PalettePanel({ session, id }: { session: number; id: number }) {
     void invoke<Palette | null>("palette_info", {
       session,
       id,
-      ticket: ++request,
+      ticket: nextPalette(),
       refresh: pass > 0,
     }).then(
       (v) => {

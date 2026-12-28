@@ -1,6 +1,7 @@
 import { Saved } from "../discovery/Saved";
 import { useFinder } from "../discovery/store";
 import {
+  PanelsTopLeft,
   Type,
   ChevronDown,
   Clock3,
@@ -148,6 +149,15 @@ export function Sidebar({
             </button>
           );
         })}
+        <button
+          disabled={!lib}
+          data-title="Moodboards"
+          data-drop="board"
+          onClick={() => settings("boards")}
+        >
+          <PanelsTopLeft size={17} />
+          Moodboards
+        </button>
         {lib && <Saved key={"smart" + lib.session} />}
         {lib && (
           <Trees

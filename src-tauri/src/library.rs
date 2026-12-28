@@ -83,6 +83,7 @@ pub fn create(parent: &Path, name: &str) -> Result<Library> {
     tx.execute_batch(include_str!("../migrations/008.sql"))?;
     tx.execute_batch(include_str!("../migrations/009.sql"))?;
     tx.execute_batch(include_str!("../migrations/010.sql"))?;
+    tx.execute_batch(include_str!("../migrations/011.sql"))?;
     tx.execute("INSERT INTO libraries VALUES(1,?1,unixepoch())", [name])?;
     tx.commit()?;
     let file = fs::File::create_new(root.join("library.json"))?;
@@ -139,7 +140,7 @@ pub fn open(root: &Path) -> Result<Library> {
     let lock = lock_library(root)?;
     let mut db = writer(root)?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version < 10 {
+    if version < 11 {
         let tx = db.transaction()?;
         if version == 1 {
             tx.execute_batch(include_str!("../migrations/002.sql"))?;
@@ -164,7 +165,10 @@ pub fn open(root: &Path) -> Result<Library> {
         if version < 9 {
             tx.execute_batch(include_str!("../migrations/009.sql"))?;
         }
-        tx.execute_batch(include_str!("../migrations/010.sql"))?;
+        if version < 10 {
+            tx.execute_batch(include_str!("../migrations/010.sql"))?;
+        }
+        tx.execute_batch(include_str!("../migrations/011.sql"))?;
         tx.commit()?;
     }
     crate::storage::recover(root, &db)?;
@@ -197,7 +201,7 @@ pub fn writer(root: &Path) -> Result<Connection> {
     let id: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(
-        id == 1145130289 && matches!(version, 1..=10),
+        id == 1145130289 && matches!(version, 1..=11),
         "Unsupported catalog"
     );
     configure(&db)?;

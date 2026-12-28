@@ -1,5 +1,7 @@
 # Digital Asset Manager
 
+Open **Moodboards** to arrange library references, type, notes and color palettes on a local infinite canvas. Drag a selection onto the sidebar entry, or open the board’s asset drawer. Press 1 to fit everything and 2 to zoom to a selection. See [editing, export and recovery](docs/moodboards.md).
+
 Select a managed JPEG, PNG or WebP and choose **Edit Image**, or use **Batch → Process images**. Save a recipe, create a new library asset or export verified copies. See [image editing and privacy](docs/image-editing.md).
 
 Open **Fonts** to browse families, try variable axes and OpenType features, copy glyphs or compare two to six faces offline. See [typography, search and installation](docs/fonts.md).

@@ -1,0 +1,40 @@
+# Moodboards
+
+Open **Moodboards** in a library, choose **New board** and give it a name. The gallery supports favorites, recently opened or modified boards, name sorting, search, rename, duplication and deletion. Deleting a board is permanent. Its source assets stay in the catalog.
+
+## Put a concept together
+
+- Drag a tile or an existing library selection onto **Moodboards**, then open or create its destination. From inside a board use **Add selected** or open the drawer to search, click or drag assets. Drop external files on the canvas, use **Import files** or paste a PNG to add through managed import. The import is independent of board undo. Existing digest matches can be reused. Very large imports can exceed the board limit. Additional files remain available in the library.
+- Place a photo, edited copy or a static media card. Double-click for Quick Preview. **Reveal** returns to the catalog. Select one reference and choose **Replace** under a drawer item to keep its bounds. Use **Set as cover** for a custom gallery thumbnail, or clear it on the empty canvas. Automatic covers are snapshots made when leaving. Unloaded media may appear as placeholders.
+- A selected photo can supply an extracted palette or one swatch. Click an RGB readout to copy its HEX value. Edit a color by entering HEX or CSS rgb() and pressing Enter. Add a font from **Fonts** to create a text specimen, or select text or a note and use **Apply font**. Preview registrations use the existing verified font pool. A fallback indication means the face has yet to load or is unavailable.
+- Choose a tool, then click the canvas. Edit text, style and geometry in Properties. Drag handles to resize, hold Shift for proportions or 15° rotation steps. The upper handle rotates. Alt bypasses guides. Shift-click adds or removes items, dragging empty space marquees an area, and arrows nudge by one or ten with Shift. Group, lock, order, align, distribute or arrange the selection. Frames provide independent backgrounds and rectangular export areas. Their contents remain separate objects. Group them to move together.
+- V selects. H, Space-drag and middle drag pan. Use a wheel or pinch to zoom, scroll a trackpad to pan, and click the minimap to navigate. Keys 1, 2 and 0 fit everything, fit the selection and reset the view. Presentation hides controls until Escape. Full screen depends on WebView support.
+- Use Command on macOS or Ctrl elsewhere with A, G, Shift+G, D, C, X, V, Z and Shift+Z to select all, group, ungroup, duplicate, copy, cut, paste, undo and redo. Object clipboard and undo history are local to an open board. After copying objects, use Shift with paste for a clipboard PNG.
+
+## Export and limits
+
+Export the board, selection or selected frame as PNG (optional transparency), JPEG or a single raster PDF page. Choose the scale and background. The document is drawn independently of the viewport, grid, guides and selection handles. Library imagery uses static previews up to 1,440 px, so scaling up does not recover original pixels. A media type without a poster appears as a labeled card. Replace unavailable references or restore trashed assets before export. Text uses the local shaping engine and is rasterized. No font program is embedded. Check the rights to the type and imagery before sharing.
+
+Output is limited to 16,777,216 pixels, 8,192 per edge and 24 MiB encoded. Rust checks the encoding and dimensions, validates the native destination and free space, syncs and verifies a staged file, then publishes without replacing existing files. The PDF contains only a JPEG image, page content and structural objects.
+
+## Storage and recovery
+
+Schema 11 adds boards and board_items in [011.sql](../src-tauri/migrations/011.sql). An upgrade creates empty structures inside the library transaction and advances user_version last. Back up the complete closed library before upgrading. On a migration error the transaction rolls back. Resolve the storage or permission issue before retrying. For a downgrade, close the app and restore the complete pre-upgrade copy separately. Never edit user_version or replace a live database.
+
+Each library owns independent boards. Settings, camera, revision and a small automatic cover live in the header. Object keys, z-order and asset/font references are indexed. The payload contains geometry, style, text and group identity. Deleting a referenced asset permanently clears its foreign key. A stale thumbnail may survive until the board is closed again. Trash preserves references. Board removal cascades only to its own items. Neither asset bytes nor catalog selection revisions change on board edits.
+
+Gestures commit once on release. A 360 ms debounce coalesces dirty IDs. The writer serializes transactions, checks the library session and expected revision and retries failed changes. The window-close guard blocks while changes are pending. Leaving explicitly flushes, with a discard option on failure. If the process dies, reopen the last committed revision. The current gesture and uncommitted changes may be lost. Undo is bounded to 80 operations and 40,000 object deltas. Boards accept up to 20,000 items, 16 KiB per serialized item and 32 MiB of stored payload.
+
+## Rendering and redistribution
+
+One lazy Canvas 2D surface uses the platform text engine, a spatial index for culling and hit tests, and animation frames requested by input, resize and resource changes. The controller keeps pointer motion outside React. The canvas backing store respects device scale up to 16 MP. Thumbnail requests use existing leases and size tiers. A 48 MiB weighted LRU accounts for decoded images and font leases with up to five concurrent loads. The font pool has its own shared cap. These budgets exclude native WebView and GPU allocations. Very dense views prioritize bounded previews. Export reads sequentially in layer order.
+
+Konva and Fabric provide retained objects and transform controls. Both would duplicate the small serializable model and selection history. PixiJS would add a GPU renderer and texture lifecycle to a workspace that also needs local raster output. We chose Canvas 2D and RBush for one drawing path and indexed bounds without a second renderer. This is a design evaluation, not a comparative framework benchmark.
+
+RBush 4.0.1 (MIT), quickselect 3.0.0 (ISC) and development declarations @types/rbush 4.0.0 (MIT) permit commercial redistribution with copyright and permission notices retained. See [bundled notices](../src-tauri/PREVIEW-NOTICES.txt). No new Rust runtime or external service is needed.
+
+## Verification
+
+Run the gates in [development](development.md). The ignored release suite measures inserts, individual patches and reopening at 100, 1,000, 5,000 and 10,000 items. The offline browser suite exercises drag, grouping, persistence and 3,712 × 2,464 exports. To verify the browser rasters and produce a PDF use a fresh output directory containing the three board raster files from reports and set DAM_BOARD_OUTPUT to its absolute path for pnpm test:rust verify_raster_pdf. The output name board.pdf must be unused.
+
+After a fresh production frontend build, build the instrumented release with custom-protocol,bench-ui and run the Linux measurement script on an isolated writable 100K photo fixture with DAM_PREVIEW_CHECK=board-soak and DAM_NATIVE_TIMEOUT=620. The probe measures 180 pan/zoom events per size, selects and moves every object, undoes and redoes, waits for autosave, verifies idle rendering stops, closes and reopens, checks persisted coordinates, and samples 15 seconds of recovery after closing. The normal desktop smoke includes a small save/reopen exercise on the disposable editing library. Never ship instrumented binaries.
