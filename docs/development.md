@@ -62,3 +62,5 @@ Run the [Phase 9.1 controls](phase-nine-one-performance.md) for fresh versus reu
 ## CI and future private operation
 
 See [workflow decisions and transition plan](ci.md). Keep development public through the first production release. Only change visibility, allowances or publication settings with explicit owner approval.
+
+For collection changes also run the [MV3, host and watcher checks](integrations.md#build-and-verify). Keep extension testing isolated from personal browser profiles.

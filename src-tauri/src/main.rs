@@ -12,6 +12,7 @@ mod edit;
 mod embedded;
 mod fonts;
 mod import;
+mod integrations;
 mod library;
 mod manage;
 mod media;
@@ -40,6 +41,7 @@ use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
 struct State {
+    integrations: integrations::Manager,
     editor: edit::Editor,
     review: Mutex<review::Results>,
     colors: color_jobs::Manager,
@@ -103,7 +105,7 @@ async fn library_action(
     name: Option<String>,
 ) -> Reply<Option<Info>> {
     let settings = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    job(&state, move |state| {
+    let result = job(&state, move |state| {
         let last = settings.join("last-library.json");
         #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
         let sandbox = {
@@ -189,7 +191,11 @@ async fn library_action(
         state.editor.clear();
         Ok(info)
     })
-    .await
+    .await?;
+    if result.is_some() || state.active.lock().unwrap().is_none() {
+        integrations::activate(&state, app, state.session.load(SeqCst));
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -556,6 +562,8 @@ fn main() {
             organization::cancel_edit,
             review::review_assets,
             organization::export::export_assets,
+            integrations::integrations,
+            integrations::share::share_assets,
             boards::board_command,
             boards::board_pending,
             boards::files::board_import,

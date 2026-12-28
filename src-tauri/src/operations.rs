@@ -30,6 +30,7 @@ pub fn event(window: &Window, event: &WindowEvent) {
             };
             let _ = window.emit("library-drop", (kind, point));
         }
+        WindowEvent::Destroyed => crate::integrations::shutdown(&state),
         WindowEvent::CloseRequested { api, .. } => {
             if state.board_dirty.load(SeqCst)
                 || state.drafting.load(SeqCst)

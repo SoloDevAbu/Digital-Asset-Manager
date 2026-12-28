@@ -13,6 +13,7 @@ import {
   Star,
   Trash2,
   PanelsTopLeft,
+  ClipboardPaste,
   Pencil,
   Plus,
   X,
@@ -457,11 +458,11 @@ function Studio({
     window.addEventListener("dam-board-files", external);
     return () => window.removeEventListener("dam-board-files", external);
   });
-  async function bring(file?: File, at?: Point) {
+  async function bring(file?: File, at?: Point, clipboard = false) {
     wait(true);
     try {
       const { importFiles } = await import("./import");
-      const result = await importFiles(session, file, !!at);
+      const result = await importFiles(session, file, !!at, clipboard);
       if (result) {
         saved(result.info);
         add(result.items, at ? world(c.view, c.point(at)) : undefined);
@@ -537,6 +538,12 @@ function Studio({
           <Icon label="Back to boards" icon={ArrowLeft} click={() => leave()} />
           <PanelsTopLeft size={20} color="var(--accent)" />
           <h2>{board.name}</h2>
+          <Icon
+            icon={ClipboardPaste}
+            label="Paste files or image from system clipboard"
+            disabled={busy}
+            click={() => bring(undefined, undefined, true)}
+          />
           <button
             className="mb-status"
             onClick={() => c.save.flush().catch((e) => note(String(e)))}

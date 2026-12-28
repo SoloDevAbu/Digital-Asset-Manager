@@ -4,6 +4,7 @@ import { useFinder } from "../discovery/store";
 import { type RefObject } from "react";
 import {
   CopyCheck,
+  Unplug,
   ArrowUp,
   ArrowDown,
   Layers3,
@@ -94,6 +95,13 @@ export function Toolbar({
             label="Duplicate review"
             icon={CopyCheck}
             onClick={() => settings("duplicates")}
+          />
+        )}
+        {lib && (
+          <Icon
+            label="External integrations"
+            icon={Unplug}
+            onClick={() => settings("integrations")}
           />
         )}
         <Icon

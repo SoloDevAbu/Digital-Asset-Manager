@@ -77,7 +77,7 @@ pub(crate) fn room(bytes: u64, space: u64) -> Result<()> {
     ensure!(bytes <= space, "Not enough free space");
     Ok(())
 }
-fn copy(src: &Path, target: &Path, key: &str, c: &Control) -> Result<()> {
+pub(crate) fn copy(src: &Path, target: &Path, key: &str, c: &Control) -> Result<()> {
     let dir = target.parent().context("Missing destination")?;
     storage::folder(dir)?;
     let mut tmp = NamedTempFile::new_in(dir)?;
