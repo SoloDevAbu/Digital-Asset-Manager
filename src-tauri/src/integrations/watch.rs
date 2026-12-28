@@ -122,7 +122,7 @@ fn settle(
                 return false;
             };
             if next == *old {
-                ready.push(path.clone());
+                ready.push((next, path.clone()));
                 false
             } else {
                 *old = next;
@@ -133,11 +133,18 @@ fn settle(
             if !live.load(SeqCst) {
                 return Ok(());
             }
-            let files = batch
-                .iter()
-                .filter(|p| stamp(p, r).is_some())
-                .cloned()
-                .collect::<Vec<_>>();
+            // Earlier batches may have taken seconds. A resumed writer
+            // must pass another full quiet interval before being eligible.
+            let mut files = Vec::with_capacity(batch.len());
+            for (stable, p) in batch {
+                if let Some(current) = stamp(p, r) {
+                    if current == *stable {
+                        files.push(p.clone());
+                    } else {
+                        pending.push((current, p.clone()));
+                    }
+                }
+            }
             if files.is_empty() {
                 continue;
             }
@@ -151,6 +158,28 @@ fn settle(
     }
     Ok(())
 }
+// Reject both descendants and ancestors. Otherwise a watch could react
+// to its own bookmark writes or import application staging files.
+pub(super) fn check_root(dir: &Path, library: &Path, prefs: &Path) -> Result<()> {
+    let overlaps = |other: &Path| dir.starts_with(other) || other.starts_with(dir);
+    ensure!(
+        !overlaps(&library.canonicalize()?),
+        "Choose a folder separate from the library"
+    );
+    if let Some(data) = prefs.parent() {
+        ensure!(
+            !overlaps(&data.canonicalize()?),
+            "Choose a folder separate from app settings"
+        );
+    }
+    ensure!(
+        !dir.ancestors().any(|p| p.file_name().is_some_and(
+            |n| n == ".dam-bridge-v1" || n.to_string_lossy().starts_with(".dam-drag-")
+        )),
+        "Choose an external folder"
+    );
+    Ok(())
+}
 fn listen(
     ctx: &ContextState,
     r: &Rule,
@@ -159,7 +188,9 @@ fn listen(
     rx: &Receiver<Signal>,
 ) -> Result<()> {
     let s = ctx.state.upgrade().context("Closed")?;
+    let prefs = s.integrations.active.lock().unwrap().prefs.clone();
     let path = s.with(ctx.session, |l| {
+        check_root(&r.dir, &l.root, &prefs)?;
         organization::export::destination(&r.dir, &l.root)
     })?;
     ensure!(path == r.dir, "Directory changed");

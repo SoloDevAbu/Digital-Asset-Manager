@@ -76,7 +76,9 @@ pub(super) fn start(ctx: ContextState) -> Result<Bridge> {
                 {
                     continue;
                 }
-                let response=process(&ctx,&token,&p,&live).unwrap_or_else(|_|json!({"v":1,"ok":false,"error":"Capture rejected. Check the image, destination or active import."}));
+                let response = process(&ctx, &token, &p, &live).unwrap_or_else(|_| {
+                    json!({"v":VERSION,"ok":false,"error":"Capture rejected. Check the image, destination or active import."})
+                });
                 if live.load(SeqCst) && p.exists() {
                     let _ = publish(&p.with_extension("out"), &response);
                 }
@@ -152,7 +154,10 @@ pub(super) fn process(
     let mut details = vec![c.description.replace('\0', "")];
     if !source.is_empty() {
         let title: String = c.title.chars().filter(|c| !c.is_control()).collect();
-        if !title.is_empty() {
+        if !title.is_empty()
+            && !title.contains("://")
+            && !(title.contains(['?', '&']) && title.contains('='))
+        {
             details.push(title);
         }
         if let Some(host) = url::Url::parse(&source)?.host_str() {

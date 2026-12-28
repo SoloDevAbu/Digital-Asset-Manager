@@ -106,6 +106,27 @@ pub enum Sources {
     Paths(Vec<PathBuf>),
     Retry(File),
 }
+// A concurrent catalog writer can return SQLITE_BUSY even before the
+// connection's busy handler is installed. Retry only acquisition, never
+// replay a transaction or a file publication. Keep the import lease.
+fn acquire<T>(mut open: impl FnMut() -> Result<T>) -> Result<T> {
+    let start = Instant::now();
+    for delay in [25, 50, 100, 200, 400] {
+        match open() {
+            Err(e)
+                if start.elapsed() < Duration::from_secs(4)
+                    && e.downcast_ref::<rusqlite::Error>()
+                        .and_then(|e| e.sqlite_error_code())
+                        == Some(rusqlite::ErrorCode::DatabaseBusy) =>
+            {
+                thread::sleep(Duration::from_millis(delay));
+            }
+            other => return other,
+        }
+    }
+    open()
+}
+
 pub fn run(
     root: &Path,
     mut sources: Sources,
@@ -113,7 +134,7 @@ pub fn run(
     control: &Control,
     mut notify: impl FnMut(&Report),
 ) -> Result<Report> {
-    let mut db = library::writer(root)?;
+    let mut db = acquire(|| library::writer(root))?;
     // Updating all sort indexes can spill SQLite's per-statement rollback
     // journal to disk on every insert. Only this bounded writer uses memory
     // for temporary work. Catalog commits and pending files still use WAL.

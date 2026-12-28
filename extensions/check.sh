@@ -9,5 +9,6 @@ for await(const line of createInterface({input:process.stdin})){
  if(msg.executable && msg.target.name==="digital-asset-manager")console.log(msg.executable)
 }')
 test -x "$DAM_TEST_BIN"
+unset WAYLAND_DISPLAY WAYLAND_SOCKET
 export DAM_ISOLATED_X=1
 xvfb-run -a dbus-run-session -- node extensions/verify.mjs "$@"

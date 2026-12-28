@@ -296,8 +296,11 @@ fn configure(
         "add" | "update" | "remove" | "toggle" => {
             if action == "add" {
                 if let Some(p) = dir {
-                    let path =
-                        s.with(session, |l| organization::export::destination(&p, &l.root))?;
+                    let path = s.with(session, |l| {
+                        let path = organization::export::destination(&p, &l.root)?;
+                        watch::check_root(&path, &l.root, &a.prefs)?;
+                        Ok(path)
+                    })?;
                     let opt = options.context("Missing options")?;
                     validate(s, session, &opt)?;
                     ensure!(

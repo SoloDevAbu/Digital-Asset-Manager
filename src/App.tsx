@@ -318,22 +318,38 @@ export function App() {
   useEffect(() => {
     if (!session || !isTauri()) return;
     let alive = true;
+    // Keep the newest import snapshot. Continuous transfers should not
+    // force the grid to discard its pages for every individual image.
+    let pendingInfo: Library | undefined;
+    let timer: number | undefined;
+    const flush = () => {
+      timer = undefined;
+      const next = pendingInfo;
+      pendingInfo = undefined;
+      if (!alive || !next || currentPages.current.session !== session) return;
+      setLib((old) =>
+        old?.session === session && (old.revision ?? 0) <= (next.revision ?? 0)
+          ? next
+          : old,
+      );
+      if (currentPages.current.pinned === undefined) {
+        currentPages.current.invalidate();
+        invalidateOrganization();
+        refresh((n) => n + 1);
+      }
+    };
     const off = listen<{ info?: Library }>(
       "integration-update",
       ({ payload: { info } }) => {
         if (!alive || info?.session !== session) return;
-        if (currentPages.current.pinned !== undefined)
-          setLib((old) => (old?.session === session ? info : old));
-        else {
-          setLib((old) => (old?.session === session ? info : old));
-          currentPages.current.invalidate();
-          invalidateOrganization();
-          refresh((n) => n + 1);
-        }
+        if ((pendingInfo?.revision ?? 0) <= (info.revision ?? 0))
+          pendingInfo = info;
+        timer ??= window.setTimeout(flush, 240);
       },
     ).catch(() => undefined);
     return () => {
       alive = false;
+      window.clearTimeout(timer);
       void off.then((f) => f?.());
     };
   }, [session]);

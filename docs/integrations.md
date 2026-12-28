@@ -32,9 +32,9 @@ In the desktop enable **Browser capture** for the current session. Pin **Collect
 
 ## Watch a folder
 
-Set optional extensions (comma separated, exclusion wins), tags, logical folder, collection and recursion before choosing a native directory. Check **Import existing files** for a backfill. Use up to eight non-overlapping external folders. Choose a narrow source. Avoid a drive root, library parent, system temp directory or export destination. Pause and resume per folder. Edit saves new defaults for future events. Remove forgets the rule. Files in the library and source are retained. Activity is bounded to 30 entries in the current session.
+Set optional extensions (comma separated, exclusion wins), tags, logical folder, collection and recursion before choosing a native directory. Check **Import existing files** for a backfill. Use up to eight non-overlapping external folders. Choose a narrow source. Keep it separate from the library, app settings, temporary files and export destinations. A folder containing the current library or app settings is rejected. Pause and resume per folder. Edit saves new defaults for future events. Remove forgets the rule. Files in the library and source are retained. Activity is bounded to 30 entries in the current session.
 
-Native notifications run only for enabled rules in the open library. A burst is coalesced, then size and modification time must stabilize across 950 ms. The importer also checks for changes while copying. Prefer atomic renames from .part or .crdownload for long downloads. A writer pausing with a valid intermediate file cannot always be distinguished from a completed file. A catch-up traversal (up to 64 levels) uses creation or modification time and a local bookmark at open, resume and event overflow. Unavailable folders and busy libraries retry with backoff. Some removable drives and network filesystems lose events or preserve old timestamps. Re-select **Import existing files** to reconcile. Symlinks, managed trees, temporary names and incomplete downloads are excluded. No delete or rename synchronization occurs.
+Native notifications run only for enabled rules in the open library. A burst is coalesced, then size and modification time must stabilize across 950 ms. Waiting files are rechecked before each 64-file batch. The importer also checks for changes while copying. Prefer atomic renames from .part or .crdownload for long downloads. A writer pausing with a valid intermediate file cannot always be distinguished from a completed file. A catch-up traversal (up to 64 levels) uses creation or modification time and a local bookmark at open, resume and event overflow. Unavailable folders and busy libraries retry with backoff. Some removable drives and network filesystems lose events or preserve old timestamps. Re-select **Import existing files** to reconcile. Symlinks, managed trees, temporary names and incomplete downloads are excluded. No delete or rename synchronization occurs.
 
 ## Privacy and implementation
 
@@ -56,6 +56,19 @@ pnpm test:rust integrations
 ```
 
 ZIPs are in extensions/dist. The host is in connector/target/release. On isolated Linux with Xvfb, D-Bus, Python with Pillow, Chromium and the repository's Playwright, use `bash extensions/check.sh --fixture-actions`. This loads the packaged Chromium service worker and checks Native Messaging with a disposable Rust test catalog. Popup actions then use deterministic browser API fixtures. With no flag the test tries an actual X11 shortcut. On machines where loading unpacked extensions is disallowed, `--adapter` exercises the packaged scripts on an isolated loopback fixture without loading an extension. It uses the real host and desktop import path. Add `--soak` for full 100 and 1,000 item saves, duplicates and a separate 1,000-file watch burst. Compare the release import and board-lab workloads in docs/development.md. Check the actual browser popup, authorization prompts, screenshot fidelity, shortcut conflicts and drag recipients separately on each target.
+
+### Concurrent release probe on Linux
+
+Use the same release build with custom-protocol and bench-ui as the board benchmark. Use a fresh, disposable 100K photos fixture, Pillow, psutil, the repository runner and a release connector. From the project root run the following with a new fixture path.
+
+```bash
+cargo build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,bench-ui
+python scripts/collect-bench.py /tmp/dam-fresh-100k connector/target/release/dam-connector
+```
+
+The isolated home and active library are temporary test inputs. The probe streams 1,000 generated PNGs through one real native host while scrolling the desktop grid and running board gestures at 100, 1,000, 5,000 and 10,000 objects. It checks progress during interaction, all 1,000 source digests and foreign keys. Compare the frame intervals, process CPU, RSS and PSS with board-soak. It exercises the stdio boundary directly. Browser permission prompts and the image picker are separate tests. The Linux extension harness also checks real clipboard pixels and local file references on its private Xvfb display.
+
+During an import burst the UI coalesces catalog invalidations over 240 ms. SQLite busy retries are bounded to acquiring the writer or starting a transaction. A committed mutation or file publication is never replayed by that retry. If contention persists, finish the competing operation and retry the rejected item. Browser capture requires opt-in again after a library switch.
 
 ### Dependencies and distribution
 

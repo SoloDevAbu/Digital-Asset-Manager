@@ -38,6 +38,15 @@ fn insert(db: &Connection, id: i64, f: &Prepared) -> Result<()> {
         .execute([&f.hash])?;
     Ok(())
 }
+fn begin(db: &mut Connection) -> Result<rusqlite::Transaction<'_>> {
+    super::acquire(|| {
+        Ok(rusqlite::Transaction::new_unchecked(
+            db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?)
+    })
+}
+
 pub fn commit(
     root: &Path,
     db: &mut Connection,
@@ -48,7 +57,7 @@ pub fn commit(
     if batch.is_empty() {
         return Ok(());
     }
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = begin(db)?;
     let mut next: i64 = tx.query_row(
         "SELECT max(last_id,coalesce((SELECT max(id) FROM assets),0)) FROM sequence",
         [],
@@ -91,7 +100,7 @@ pub fn commit(
         }
         saved.push((id, file));
     }
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = begin(db)?;
     if control.attribution.is_some() {
         tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS affected(id INTEGER PRIMARY KEY);")?;
     }

@@ -132,6 +132,40 @@ fn browser_fixture() -> Result<()> {
     let dir = PathBuf::from(home);
     assert_eq!(dirs::home_dir().unwrap(), dir);
     assert!(dir.join(".isolated").is_file());
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(std::env::var("DAM_ISOLATED_X").as_deref(), Ok("1"));
+        assert!(std::env::var_os("WAYLAND_DISPLAY").is_none());
+        // extensions/check.sh owns this disposable Xvfb display.
+        let tmp = tempfile::tempdir_in(&dir)?;
+        let (state, fixture) = setup(tmp.path())?;
+        let mut clip = arboard::Clipboard::new()?;
+        let pixels = vec![20, 50, 200, 255, 60, 40, 240, 255];
+        clip.set_image(arboard::ImageData {
+            width: 2,
+            height: 1,
+            bytes: pixels.clone().into(),
+        })?;
+        let paths = clipboard(&state, tmp.path())?;
+        assert_eq!(image::open(&paths[0])?.into_rgba8().as_raw(), &pixels);
+        let live = AtomicBool::new(true);
+        let import = |files| {
+            fixture.import(
+                files,
+                &Options::default(),
+                String::new(),
+                String::new(),
+                &live,
+            )
+        };
+        assert_eq!(import(paths.clone())?, (1, 0, 0));
+        clip.set().file_list(&paths)?;
+        let refs = clipboard(&state, tmp.path())?;
+        assert_eq!(refs, paths);
+        assert_eq!(import(refs)?, (0, 1, 0));
+        assert!(paths[0].exists());
+        println!("Isolated X11 clipboard pixels, file references and duplicate check passed");
+    }
     let (s, ctx) = setup(&dir)?;
     let _bridge = browser::start(ctx.clone())?;
     let inbox = dir.join("Inbox");
@@ -152,5 +186,91 @@ fn browser_fixture() -> Result<()> {
         thread::sleep(Duration::from_millis(100));
     }
     println!("Imported {}", count(&s));
+    Ok(())
+}
+
+#[test]
+fn watch_boundaries_and_saved_rules() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let base = tmp.path().canonicalize()?;
+    let (s, ctx) = setup(&base)?;
+    let catalog = base.join("Catalog");
+    let prefs = base.join("settings/watches.json");
+    let inbox = base.join("Inbox");
+    fs::create_dir(&inbox)?;
+    fs::create_dir(prefs.parent().unwrap())?;
+    for p in [
+        &base,
+        &catalog,
+        &catalog.join("originals"),
+        &base.join("settings"),
+        &base.join(".dam-bridge-v1/data"),
+        &base.join(".dam-drag-id"),
+    ] {
+        assert!(watch::check_root(p, &catalog, &prefs).is_err());
+    }
+    watch::check_root(&inbox, &catalog, &prefs)?;
+    {
+        let mut active = s.integrations.active.lock().unwrap();
+        active.prefs = prefs.clone();
+        active.rules.push(Rule {
+            dir: inbox.clone(),
+            enabled: false,
+            since: 0,
+            options: Options {
+                tags: "Sample".into(),
+                exclude: "jpg".into(),
+                ..Default::default()
+            },
+        });
+    }
+    let bytes = png(&base)?;
+    fs::write(inbox.join("paused.png"), &bytes)?;
+    fs::write(inbox.join("ignore.jpg"), b"invalid")?;
+    let toggle = || configure(&s, ctx.clone(), "toggle".into(), Some(0), None);
+    toggle()?;
+    let start = Instant::now();
+    while count(&s) == 0 && start.elapsed().as_secs() < 10 {
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(count(&s), 1);
+    toggle()?;
+    let rules: Vec<Rule> = serde_json::from_slice(&fs::read(&prefs)?)?;
+    assert!(!rules[0].enabled);
+    assert_eq!(rules[0].options.tags, "Sample");
+    assert_eq!(fs::read(inbox.join("paused.png"))?, bytes);
+    assert!(s.with(0, |l| Ok(l
+        .db
+        .prepare("SELECT 1 FROM tags WHERE name='Sample'")?
+        .exists([])?))?);
+    Ok(())
+}
+
+#[test]
+fn busy_writer_recovers_before_publication() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (s, ctx) = setup(tmp.path())?;
+    let bytes = png(tmp.path())?;
+    let p = tmp.path().join("sample.png");
+    fs::write(&p, &bytes)?;
+    let writer = library::writer(&tmp.path().join("Catalog"))?;
+    writer.execute_batch("BEGIN IMMEDIATE")?;
+    let lock = thread::spawn(move || {
+        // Exceed the first 3s SQLite busy timeout.
+        thread::sleep(Duration::from_millis(3350));
+        writer.execute_batch("ROLLBACK")
+    });
+    let live = AtomicBool::new(true);
+    let result = ctx.import(
+        vec![p.clone()],
+        &Options::default(),
+        String::new(),
+        String::new(),
+        &live,
+    );
+    lock.join().unwrap()?;
+    assert_eq!(result?, (1, 0, 0));
+    assert_eq!(count(&s), 1);
+    assert_eq!(fs::read(p)?, bytes);
     Ok(())
 }

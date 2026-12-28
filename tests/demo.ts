@@ -166,7 +166,30 @@ export function preview({
       names: ids.slice(0, 4).map((i) => titles[i % 16]),
     };
   }
+  const integration = {
+    places: { folders: [[1, "Studio"]], collections: [[1, "Campaign"]] },
+    connected: false,
+    log: [] as string[],
+    rules: [] as { dir: string; enabled: boolean; options: object }[],
+  };
   async function invoke(cmd: string, args: Args): Promise<any> {
+    if (cmd === "integrations") {
+      const { action, options, index } = args as Args & {
+        options: object;
+        index: number;
+      };
+      const { rules } = integration;
+      if (action === "connect") integration.connected = true;
+      if (action === "disconnect") integration.connected = false;
+      if (action === "add")
+        rules.push({ dir: "~/Pictures/Inbox", enabled: true, options });
+      if (action === "toggle") rules[index].enabled = !rules[index].enabled;
+      if (action === "update") rules[index].options = options;
+      if (action === "remove") rules.splice(index, 1);
+      return structuredClone(integration);
+    }
+    if (cmd === "board_import" && "clipboard" in args && args.clipboard)
+      return { info: current, items: [], duplicates: 1, failed: 0 };
     if (cmd === "review_assets") {
       const { action, start = 0 } = args.request;
       const photo = (i: number, alt = false) => ({
