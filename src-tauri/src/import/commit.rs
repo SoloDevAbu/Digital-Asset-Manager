@@ -38,18 +38,26 @@ fn insert(db: &Connection, id: i64, f: &Prepared) -> Result<()> {
         .execute([&f.hash])?;
     Ok(())
 }
+fn begin(db: &mut Connection) -> Result<rusqlite::Transaction<'_>> {
+    super::acquire(|| {
+        Ok(rusqlite::Transaction::new_unchecked(
+            db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?)
+    })
+}
+
 pub fn commit(
     root: &Path,
     db: &mut Connection,
     batch: &mut Vec<(PathBuf, Prepared)>,
     report: &mut Report,
-    destination: Option<&(String, i64)>,
-    derived: Option<&(i64, String, String)>,
+    control: &super::Control,
 ) -> Result<()> {
     if batch.is_empty() {
         return Ok(());
     }
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = begin(db)?;
     let mut next: i64 = tx.query_row(
         "SELECT max(last_id,coalesce((SELECT max(id) FROM assets),0)) FROM sequence",
         [],
@@ -92,17 +100,45 @@ pub fn commit(
         }
         saved.push((id, file));
     }
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = begin(db)?;
+    if control.attribution.is_some() {
+        tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS affected(id INTEGER PRIMARY KEY);")?;
+    }
     for (id, file) in &saved {
         insert(&tx, *id, file)?;
-        if let Some((source, recipe, digest)) = derived {
+        if let Some(a) = &control.attribution {
+            if !a.source.is_empty() || !a.description.is_empty() {
+                tx.execute(
+                    "INSERT INTO metadata(asset,description,source) VALUES(?,?,?)",
+                    params![id, a.description, a.source],
+                )?;
+            }
+            if let Some(target) = a.collection {
+                tx.execute(
+                    "INSERT INTO asset_collections VALUES(?,?)",
+                    params![id, target],
+                )?;
+            }
+            for tag in &a.tags {
+                let key = tag.to_lowercase();
+                tx.prepare_cached("INSERT INTO tags(name,normalized,touched) VALUES(?,?,unixepoch()) ON CONFLICT(normalized) DO NOTHING")?.execute(params![tag,key])?;
+                tx.prepare_cached(
+                    "INSERT OR IGNORE INTO asset_tags SELECT ?,id FROM tags WHERE normalized=?",
+                )?
+                .execute(params![id, key])?;
+            }
+            if !a.tags.is_empty() {
+                tx.execute("INSERT INTO affected VALUES(?)", [id])?;
+            }
+        }
+        if let Some((source, recipe, digest)) = &control.derived {
             ensure!(file.hash == *digest, "Staged derivative changed");
             tx.execute(
                 "INSERT INTO image_lineage(child,source,recipe) VALUES(?,?,?)",
                 params![id, source, recipe],
             )?;
         }
-        if let Some((kind, target)) = destination {
+        if let Some((kind, target)) = &control.destination {
             let sql = match kind.as_str() {
                 "folder" => "UPDATE assets SET folder=?1 WHERE id=?2",
                 "collection" => "INSERT INTO asset_collections VALUES(?2,?1)",
@@ -110,6 +146,11 @@ pub fn commit(
             };
             tx.prepare_cached(sql)?.execute(params![target, id])?;
         }
+    }
+    if control.attribution.is_some() {
+        crate::library::sync_tags(&tx)?;
+        crate::discovery::flush(&tx)?;
+        tx.execute("INSERT INTO preferences VALUES('tree_version','1') ON CONFLICT(key) DO UPDATE SET value=value+1",[])?;
     }
     tx.execute(
         "INSERT INTO name_parts(rowid,name) SELECT id,name FROM assets WHERE id>? AND id<=?",

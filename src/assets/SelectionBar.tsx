@@ -1,6 +1,6 @@
 import { editable, editImage } from "../edit/open";
-import { Crop } from "lucide-react";
-import { useState } from "react";
+import { Crop, Grip, CopyPlus } from "lucide-react";
+import { useState, useRef } from "react";
 import {
   Layers,
   Heart,
@@ -34,6 +34,7 @@ export function SelectionBar({
   clear: () => void;
   act: (name: string, confirmed?: boolean) => Promise<void>;
 }) {
+  const start = useRef<[number, number] | null>(null);
   const [confirm, set] = useState("");
   const [pending, wait] = useState(false);
   const items = [...selected.values()];
@@ -83,6 +84,52 @@ export function SelectionBar({
           )}
           {!trashed ? (
             <>
+              {amount > 1 && (
+                <Icon
+                  label="Copy managed paths"
+                  icon={Copy}
+                  onClick={() => execute("paths")}
+                />
+              )}
+              {amount <= 100 && (
+                <button
+                  aria-label="Drag copies to another app"
+                  title="Drag copies to another app"
+                  onPointerDown={(e) => {
+                    if (e.button === 0) {
+                      start.current = [e.clientX, e.clientY];
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    }
+                  }}
+                  onLostPointerCapture={() => {
+                    start.current = null;
+                  }}
+                  onPointerMove={(e) => {
+                    if (
+                      !start.current ||
+                      !(e.buttons & 1) ||
+                      Math.hypot(
+                        e.clientX - start.current[0],
+                        e.clientY - start.current[1],
+                      ) < 5
+                    )
+                      return;
+                    start.current = null;
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                    void execute("drag");
+                  }}
+                  style={{ cursor: "grab" }}
+                >
+                  <Grip size={16} />
+                </button>
+              )}
+              {first && amount === 1 && editable(first.format) && (
+                <Icon
+                  label="Copy image"
+                  icon={CopyPlus}
+                  onClick={() => execute("image")}
+                />
+              )}
               {first && amount === 1 && editable(first.format) && (
                 <Icon
                   label="Edit Image"

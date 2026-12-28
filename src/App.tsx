@@ -80,6 +80,7 @@ function Count({ picks }: { picks: Picks }) {
   return <span>{count(n)} selected</span>;
 }
 const FontWorkspace = lazy(() => import("./fonts/Workspace"));
+const Integrations = lazy(() => import("./shell/Integrations"));
 const Review = lazy(() => import("./batch/Review"));
 const Boards = lazy(() => import("./boards/Workspace"));
 const ImageEditor = lazy(() => import("./edit/Editor"));
@@ -286,6 +287,72 @@ export function App() {
     invalidateOrganization();
     refresh((n) => n + 1);
   }
+  async function pasteAssets() {
+    if (pending()) throw Error("Save or cancel your inspector edit first.");
+    const [kind, id] = scope.split(":");
+    const destination =
+      ["folder", "nested", "collection"].includes(kind) && Number(id)
+        ? [kind === "nested" ? "folder" : kind, Number(id)]
+        : undefined;
+    const result = await invoke<{
+      info: Library;
+      duplicates: number;
+      failed: number;
+      items: Asset[];
+    }>("board_import", {
+      session,
+      clipboard: true,
+      dropped: false,
+      destination,
+    });
+    apply(result.info);
+    return (
+      result.items.length +
+      " available · " +
+      result.duplicates +
+      " duplicates · " +
+      result.failed +
+      " skipped"
+    );
+  }
+  useEffect(() => {
+    if (!session || !isTauri()) return;
+    let alive = true;
+    // Keep the newest import snapshot. Continuous transfers should not
+    // force the grid to discard its pages for every individual image.
+    let pendingInfo: Library | undefined;
+    let timer: number | undefined;
+    const flush = () => {
+      timer = undefined;
+      const next = pendingInfo;
+      pendingInfo = undefined;
+      if (!alive || !next || currentPages.current.session !== session) return;
+      setLib((old) =>
+        old?.session === session && (old.revision ?? 0) <= (next.revision ?? 0)
+          ? next
+          : old,
+      );
+      if (currentPages.current.pinned === undefined) {
+        currentPages.current.invalidate();
+        invalidateOrganization();
+        refresh((n) => n + 1);
+      }
+    };
+    const off = listen<{ info?: Library }>(
+      "integration-update",
+      ({ payload: { info } }) => {
+        if (!alive || info?.session !== session) return;
+        if ((pendingInfo?.revision ?? 0) <= (info.revision ?? 0))
+          pendingInfo = info;
+        timer ??= window.setTimeout(flush, 240);
+      },
+    ).catch(() => undefined);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      void off.then((f) => f?.());
+    };
+  }, [session]);
   async function edit(request: Request): Promise<boolean> {
     if (!lib) return false;
     if (editing.current) {
@@ -398,6 +465,19 @@ export function App() {
     const { focus, spans, count, revision } = picks.read();
     const single = count === 1 && focus;
     try {
+      if (action === "image" || action === "drag") {
+        await invoke("share_assets", {
+          session,
+          request: {
+            action,
+            ids: single ? [single.asset.id] : [],
+            selection: single
+              ? undefined
+              : { ranges: spans, query, revision, total: pages.total },
+          },
+        });
+        return;
+      }
       const result = await invoke<Library>("manage_assets", {
         session,
         action,
@@ -460,6 +540,15 @@ export function App() {
       ) {
         if (lib && !e.altKey) {
           const letter = e.key.toLowerCase();
+          if (letter === "v" && (e.ctrlKey || e.metaKey) && isTauri()) {
+            e.preventDefault();
+            void pasteAssets()
+              .then((msg) => {
+                if (!msg.endsWith("· 0 skipped")) fail(msg);
+              })
+              .catch((e) => fail(String(e)));
+            return;
+          }
           if (
             (e.metaKey || e.ctrlKey) &&
             (letter === "z" || (letter === "y" && e.ctrlKey))
@@ -816,6 +905,15 @@ export function App() {
                   picks.clear();
                   apply(result);
                 }}
+              />
+            </Suspense>
+          ) : dialog === "integrations" && lib ? (
+            <Suspense>
+              <Integrations
+                key={session}
+                session={session}
+                paste={pasteAssets}
+                close={() => setDialog("")}
               />
             </Suspense>
           ) : dialog === "batch" && lib ? (

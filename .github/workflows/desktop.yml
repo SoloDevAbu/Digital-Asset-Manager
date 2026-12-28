@@ -65,7 +65,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth python3-pil
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -88,7 +88,13 @@ jobs:
           # PR merge refs cannot share their multi-GB writes with other PRs.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --only-shell chromium
+      - name: Install test browsers
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            pnpm exec playwright install chromium
+          else
+            pnpm exec playwright install --only-shell chromium
+          fi
       - run: pnpm build
       - name: Record the fresh frontend for this job
         id: frontend
@@ -102,6 +108,32 @@ jobs:
         run: |
           mkdir -p reports
           pnpm test:rust 2>&1 | tee reports/rust.log
+      - name: Verify and package the native messaging host
+        run: |
+          cargo fmt --manifest-path connector/Cargo.toml --check
+          cargo test --manifest-path connector/Cargo.toml --locked
+          cargo build --manifest-path connector/Cargo.toml --release --locked
+          mkdir -p collect
+          cp src-tauri/COLLECT-NOTICES.txt docs/integrations.md collect/
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp connector/target/release/dam-connector.exe collect/
+          else
+            cp connector/target/release/dam-connector collect/
+          fi
+      - name: Build MV3 packages and exercise the local connection
+        if: runner.os == 'Linux'
+        env:
+          PYTHON: /usr/bin/python3
+        run: |
+          pnpm extensions
+          cp extensions/dist/*.zip collect/
+          bash extensions/check.sh --fixture-actions 2>&1 | tee reports/collect.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: collect-${{ matrix.target }}
+          path: collect/
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
       - run: pnpm run test:native:prebuilt
         if: runner.os != 'Linux'
       - run: xvfb-run -a dbus-run-session -- pnpm run test:native:prebuilt

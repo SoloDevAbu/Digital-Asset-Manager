@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Collect · Digital Asset Manager</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script defer src="common.js"></script>
+    <script defer src="popup.js"></script>
+  </head>
+  <body>
+    <header>
+      <img width="29" height="29" src="icon.png" alt="" />
+      <div><strong>Collect</strong><small>Digital Asset Manager</small></div>
+      <button id="status" title="Check desktop connection">Connecting…</button>
+    </header>
+    <nav aria-label="Capture mode">
+      <button id="reference">Website</button
+      ><button id="viewport">Viewport</button><button id="region">Region</button
+      ><button id="images">Images</button>
+    </nav>
+    <section id="visual">
+      <div id="frame">
+        <img id="shot" alt="Capture preview" />
+        <div id="box" hidden></div>
+      </div>
+      <small id="hint"></small>
+    </section>
+    <section id="bulk" hidden>
+      <div class="row filters">
+        <input
+          id="width"
+          type="number"
+          min="0"
+          aria-label="Minimum width"
+          placeholder="Min width"
+        />
+        <input
+          id="height"
+          type="number"
+          min="0"
+          aria-label="Minimum height"
+          placeholder="Min height"
+        />
+        <select id="format" aria-label="File format">
+          <option value="">All formats</option>
+          <option>PNG</option>
+          <option>JPEG</option>
+          <option>WEBP</option>
+          <option>GIF</option>
+        </select>
+        <button id="all">Select all</button>
+      </div>
+      <div id="grid"></div>
+      <small id="total"></small>
+    </section>
+    <form>
+      <label>Asset name<input id="name" maxlength="48" required /></label>
+      <label id="credit"
+        >Source page<input
+          id="source"
+          type="url"
+          placeholder="Omit source information"
+      /></label>
+      <div class="row">
+        <label>Folder<select id="folder"></select></label
+        ><label>Collection<select id="collection"></select></label>
+      </div>
+      <div id="recent"></div>
+      <label
+        >Tags<input
+          id="tags"
+          maxlength="480"
+          placeholder="Branding, inspiration"
+      /></label>
+      <details>
+        <summary>Description &amp; preferences</summary>
+        <textarea
+          id="description"
+          maxlength="1000"
+          placeholder="Add a description"
+          aria-label="Description"
+        ></textarea>
+        <label
+          ><input id="quick" type="checkbox" />Quick save from context menu and
+          shortcuts</label
+        >
+        <small
+          >Uses the last destination and tags in this desktop session. Clear
+          Source page to omit page and image attribution.</small
+        >
+      </details>
+      <footer>
+        <div id="notice" role="status"></div>
+        <div class="row">
+          <button type="button" id="cancel" hidden>Cancel</button
+          ><button id="save" disabled>Save to library</button>
+        </div>
+      </footer>
+    </form>
+  </body>
+</html>

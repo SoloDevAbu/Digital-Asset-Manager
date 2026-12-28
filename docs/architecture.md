@@ -50,3 +50,7 @@ Pinned versions and transitive packages are recorded in pnpm-lock.yaml and src-t
 | BSD-3-Clause | psutil, optional Linux measurement tool |
 
 Linux links the system WebKitGTK and GTK runtime. Windows uses WebView2 subject to Microsoft's redistribution terms. macOS uses the system webview. The generated JPEG samples are development fixtures.
+
+## Local collection
+
+[External integrations](integrations.md) keep browser code in extensions/ and the separate stdio-only host in connector/. The host and src-tauri/src/integrations share a closed wire schema. Only the active desktop takes the import lease. Session rotation discards the bridge and workers. Watched paths and recovery bookmarks live in device-local settings. Matches are coalesced into bounded import batches. Attribution, tags, memberships and FTS changes commit together only for newly published originals. Clipboard and drag commands resolve the active selection and use native APIs. Drag copies reuse verified export staging. No schema, capability or CSP changes.

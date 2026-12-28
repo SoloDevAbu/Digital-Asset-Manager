@@ -738,6 +738,41 @@
     const db = (request) =>
       window.__TAURI_INTERNALS__.invoke("board_command", { session, request });
     const times = [];
+    const collecting =
+      window.__benchmark && window.previewMode === "collect-soak";
+    let collection;
+    if (collecting) {
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      const size = async () =>
+        (await invoke("storage_info", { session })).counts.all;
+      const initial = await size();
+      find('.mb-root [aria-label="Close moodboards"]').click();
+      await wait(".grid-scroll");
+      await invoke("integrations", { session, action: "connect" });
+      const start = performance.now();
+      while ((await size()) === initial) {
+        if (performance.now() - start > 20000)
+          throw Error("No captures received");
+        await sleep(100);
+      }
+      await mark("collect-grid");
+      const frames = [];
+      let last = await frame();
+      for (let i = 0; i < 300; i++) {
+        find(".grid-scroll").scrollTop += 72;
+        const t = await frame();
+        frames.push(t - last);
+        last = t;
+      }
+      collection = {
+        initial,
+        grid: distribution(frames),
+        afterScroll: await size(),
+        size,
+      };
+      find('[data-drop="board"]').click();
+      await wait(".mb-root");
+    }
     const button = async (label) =>
       (await wait('.mb-root [aria-label="' + label + '"]')).click();
     const saved = async () => {
@@ -968,10 +1003,27 @@
       });
     }
     await button("Close moodboards");
+    if (collection) {
+      collection.afterBoards = await collection.size();
+      if (collection.afterBoards <= collection.afterScroll)
+        throw Error("No captures committed during board interaction");
+      const start = performance.now();
+      await mark("collect-drain");
+      while ((await collection.size()) < collection.initial + 1000) {
+        if (performance.now() - start > 180000)
+          throw Error("Incomplete collection");
+        await sleep(250);
+      }
+      await sleep(500);
+      await window.__TAURI_INTERNALS__.invoke("integrations", {
+        session,
+        action: "disconnect",
+      });
+    }
     if (soak) {
       await mark("board-recovery");
       await sleep(15000);
-      await send(JSON.stringify({ boards: times }));
+      await send(JSON.stringify({ boards: times, collection }));
     }
   }
   async function imageEditing(soak) {
@@ -1121,7 +1173,9 @@
     while (!find(".tile[aria-selected=true]")) await frame();
     const selection = performance.now() - start;
     await wait(".details dl");
-    if (["board-soak", "board-lab"].includes(window.previewMode)) {
+    if (
+      ["board-soak", "board-lab", "collect-soak"].includes(window.previewMode)
+    ) {
       await boardCheck(true);
       return;
     }

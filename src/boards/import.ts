@@ -4,6 +4,7 @@ export async function importFiles(
   session: number,
   file?: File,
   dropped = false,
+  clipboard = false,
 ) {
   if (file && file.size > 24 << 20)
     throw Error("Paste PNG images up to 24 MiB.");
@@ -20,5 +21,5 @@ export async function importFiles(
     items: Asset[];
     duplicates: number;
     failed: number;
-  } | null>("board_import", { session, png, dropped });
+  } | null>("board_import", { session, png, dropped, clipboard });
 }

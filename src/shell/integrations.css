@@ -1,0 +1,59 @@
+.integrations {
+  max-height: 70vh;
+  overflow: auto;
+  padding: 16px 20px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.integrations section {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+}
+.integrations div {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.integrations strong,
+.integrations small {
+  flex: 1;
+}
+.integrations p {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 7px 0 14px;
+}
+.integrations button,
+.integrations select,
+.integrations input:not([type="checkbox"]) {
+  border: 1px solid var(--border);
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--rail);
+}
+.integrations button:hover {
+  color: var(--accent);
+}
+.integrations form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.integrations label {
+  font-size: 12px;
+}
+.integrations label::first-letter {
+  text-transform: uppercase;
+}
+.integrations select,
+.integrations input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+.integrations button[type="submit"] {
+  background: var(--violet);
+  color: white;
+}

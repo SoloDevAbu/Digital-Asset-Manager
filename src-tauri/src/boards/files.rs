@@ -44,12 +44,17 @@ pub async fn board_import(
     session: u64,
     png: Option<String>,
     dropped: bool,
+    clipboard: Option<bool>,
+    destination: Option<(String, i64)>,
 ) -> Reply<Value> {
     let out = job(&state, move |s| {
-        let c = Arc::new(Control::default());
+        let c = Arc::new(Control::with_destination(destination));
         let (root, _lease) = operations::reserve(s, session, c.clone())?;
         let temp;
-        let files = if let Some(data) = png {
+        let files = if clipboard == Some(true) {
+            temp = tempfile::tempdir()?;
+            Sources::Paths(crate::integrations::clipboard(s, temp.path())?)
+        } else if let Some(data) = png {
             let (bytes, _, _) = raster(&data, "png")?;
             temp = tempfile::tempdir()?;
             let path = temp.path().join("Clipboard.png");

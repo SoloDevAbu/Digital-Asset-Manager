@@ -41,6 +41,8 @@ Use a graphical session or headless Linux runner with D-Bus, WebKit media temp a
 
 ### Performance
 
+For collection changes, run the [isolated extension, clipboard, watched folder and concurrent release probes](integrations.md#build-and-verify).
+
 Keep the [board storage, navigation and export probes](moodboards.md#verification) for canvas changes.
 
 Keep the [editor release and browsing probes](image-editing.md#verification) for editing changes. The default desktop check also exercises a real PNG proof and derived import on a disposable library.
@@ -62,3 +64,5 @@ Run the [Phase 9.1 controls](phase-nine-one-performance.md) for fresh versus reu
 ## CI and future private operation
 
 See [workflow decisions and transition plan](ci.md). Keep development public through the first production release. Only change visibility, allowances or publication settings with explicit owner approval.
+
+For collection changes also run the [MV3, host and watcher checks](integrations.md#build-and-verify). Keep extension testing isolated from personal browser profiles.
