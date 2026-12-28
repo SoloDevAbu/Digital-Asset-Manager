@@ -20,6 +20,19 @@ export class Lru<K, V> {
     }
     return value;
   }
+  delete(key: K) {
+    const value = this.values.get(key);
+    if (value !== undefined) {
+      this.values.delete(key);
+      this.weight -= this.cost(value);
+      this.release?.(value);
+    }
+  }
+  resize(bytes: number) {
+    this.limit = bytes;
+    while (this.weight > bytes && this.values.size)
+      this.delete(this.values.keys().next().value!);
+  }
   set(key: K, value: V) {
     const old = this.values.get(key);
     if (old !== undefined) {

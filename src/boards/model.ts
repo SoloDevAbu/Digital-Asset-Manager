@@ -48,6 +48,7 @@ export type Item = Point & {
   colors?: string[];
 };
 export interface Board {
+  hasThumbnail?: boolean;
   id: number;
   name: string;
   revision: number;
@@ -190,18 +191,78 @@ export function zoom(v: View, p: Point, k: number): View {
 }
 export const order = (a: Item, b: Item) =>
   a.layer - b.layer || a.uid.localeCompare(b.uid);
+const sameGeometry = (a: Item, b: Item) =>
+  a.x === b.x &&
+  a.y === b.y &&
+  a.w === b.w &&
+  a.h === b.h &&
+  a.angle === b.angle;
+export const intersects = (a: Bounds, b: Bounds) =>
+  a.maxX >= b.minX && a.minX <= b.maxX && a.maxY >= b.minY && a.minY <= b.maxY;
+export const shiftBounds = (b: Bounds, x: number, y: number) => ({
+  minX: b.minX + x,
+  maxX: b.maxX + x,
+  minY: b.minY + y,
+  maxY: b.maxY + y,
+});
 type Entry = Bounds & { node: Item };
-type Delta = { old?: Item; next?: Item };
+export type Delta = { old?: Item; next?: Item };
 export class Scene {
   items = new Map<string, Item>();
   refs = new Map<number, Asset>();
   index = new RBush<Entry>();
   private entries = new Map<string, Entry>();
   private groups = new Map<string, Set<string>>();
-  selected = new Set<string>();
+  private selection = new Set<string>();
+  get selected(): ReadonlySet<string> {
+    return this.selection;
+  }
+  private selectionCache?: { items: Item[]; bounds: Bounds; locked: boolean };
+  private window?: { area: Bounds; entries: Entry[] };
+  private layers?: Item[];
+  private extent?: Bounds;
+  get ordered(): readonly Item[] {
+    return (this.layers ??= Array.from(this.items.values()).sort(order));
+  }
+  get bounds() {
+    return (this.extent ??= union(this.items.values()));
+  }
+  get current() {
+    if (!this.selectionCache) {
+      const items: Item[] = [];
+      let locked = false;
+      for (const key of this.selection) {
+        const a = this.items.get(key);
+        if (a) {
+          items.push(a);
+          locked ||= !!a.locked;
+        }
+      }
+      this.selectionCache = { items, locked, bounds: union(items) };
+    }
+    return this.selectionCache;
+  }
+  deselect(a?: Item) {
+    if (a) for (const id of this.members(a)) this.selection.delete(id);
+    else this.selection.clear();
+    this.selectionCache = undefined;
+  }
+  dispose() {
+    this.index.clear();
+    this.entries.clear();
+    this.groups.clear();
+    this.refs.clear();
+    this.items.clear();
+    this.deselect();
+    this.past = [];
+    this.future = [];
+    this.layers = undefined;
+    this.window = undefined;
+    this.extent = undefined;
+  }
   past: Delta[][] = [];
   future: Delta[][] = [];
-  changed = (_ids: string[]) => {};
+  changed = (_ids: string[], _changes: Delta[], _forward: boolean) => {};
   error: (message: string) => void = (message: string) => {
     throw Error(message);
   };
@@ -212,28 +273,35 @@ export class Scene {
   }
   private install(id: string, a?: Item, update = true) {
     const old = this.entries.get(id);
-    if (old) {
-      if (update) this.index.remove(old);
-      const g = old.node.group;
+    if (a) this.items.set(id, a);
+    if (old?.node.group !== a?.group) {
+      const g = old?.node.group;
       if (g) {
         const set = this.groups.get(g)!;
         set.delete(id);
         if (!set.size) this.groups.delete(g);
       }
+      if (a?.group) {
+        if (!this.groups.has(a.group)) this.groups.set(a.group, new Set());
+        this.groups.get(a.group)!.add(id);
+      }
     }
+    // RBush stores the entry identity. A style, lock or layer change only
+    // replaces the immutable item, leaving its spatial membership intact.
+    if (old && a && sameGeometry(old.node, a)) {
+      old.node = a;
+      return;
+    }
+    this.extent = undefined;
+    if (old && update) this.index.remove(old);
     if (!a) {
       this.items.delete(id);
       this.entries.delete(id);
-      this.selected.delete(id);
+      this.selection.delete(id);
       return;
     }
     const e = { ...box(a), node: a };
     this.entries.set(id, e);
-    this.items.set(id, a);
-    if (a.group) {
-      if (!this.groups.has(a.group)) this.groups.set(a.group, new Set());
-      this.groups.get(a.group)!.add(id);
-    }
     if (update) this.index.insert(e);
   }
   visible(b: Bounds) {
@@ -242,53 +310,90 @@ export class Scene {
       .map((e) => e.node)
       .sort(order);
   }
+  // Cache one ordered neighborhood. Exact intersections still control drawing
+  // and media admission, including items moved into view from outside it.
+  viewport(b: Bounds) {
+    const a = this.window?.area;
+    if (
+      !a ||
+      a.minX > b.minX ||
+      a.maxX < b.maxX ||
+      a.minY > b.minY ||
+      a.maxY < b.maxY
+    ) {
+      const dx = (b.maxX - b.minX) * 0.2,
+        dy = (b.maxY - b.minY) * 0.2;
+      const area = {
+        minX: b.minX - dx,
+        maxX: b.maxX + dx,
+        minY: b.minY - dy,
+        maxY: b.maxY + dy,
+      };
+      this.window = {
+        area,
+        entries: this.index.search(area).sort((x, y) => order(x.node, y.node)),
+      };
+    }
+    const out: Item[] = [];
+    for (const entry of this.window!.entries)
+      if (intersects(entry, b)) out.push(entry.node);
+    return out;
+  }
   hit(p: Point, k: number) {
     const m = 4 / k;
-    return this.visible({
+    let best: Item | undefined;
+    for (const { node: a } of this.index.search({
       minX: p.x - m,
       maxX: p.x + m,
       minY: p.y - m,
       maxY: p.y + m,
-    })
-      .reverse()
-      .find((a) => {
-        const v = rotate(p, center(a), -a.angle),
-          dx = (v.x - a.x) / a.w,
-          dy = (v.y - a.y) / a.h;
-        if (a.kind === "ellipse")
-          return (dx - 0.5) ** 2 + (dy - 0.5) ** 2 <= 0.25;
-        if (a.kind === "line" || a.kind === "arrow")
-          return (
-            dx >= 0 &&
+    })) {
+      if (best && order(a, best) <= 0) continue;
+      const v = rotate(p, center(a), -a.angle),
+        dx = (v.x - a.x) / a.w,
+        dy = (v.y - a.y) / a.h;
+      const inside =
+        a.kind === "ellipse"
+          ? (dx - 0.5) ** 2 + (dy - 0.5) ** 2 <= 0.25
+          : dx >= 0 &&
             dx <= 1 &&
-            Math.abs(v.y - a.y - a.h / 2) <=
-              m + Math.max(a.line || 1, a.h * 0.35)
-          );
-        return dx >= 0 && dx <= 1 && dy >= 0 && dy <= 1;
-      });
+            (a.kind === "line" || a.kind === "arrow"
+              ? Math.abs(v.y - a.y - a.h / 2) <=
+                m + Math.max(a.line || 1, a.h * 0.35)
+              : dy >= 0 && dy <= 1);
+      if (inside) best = a;
+    }
+    return best;
   }
   get chosen() {
-    return [...this.selected].map((id) => this.items.get(id)!).filter(Boolean);
+    return this.current.items;
   }
   members(a: Item) {
     return a.group ? [...this.groups.get(a.group)!] : [a.uid];
   }
   select(items: Item[], add = false) {
-    if (!add) this.selected.clear();
+    this.selectionCache = undefined;
+    if (!add) this.selection.clear();
     for (const a of items)
       if (!this.selected.has(a.uid))
-        for (const id of this.members(a)) this.selected.add(id);
+        for (const id of this.members(a)) this.selection.add(id);
   }
   private apply(changes: Delta[], forward: boolean) {
     const ids: string[] = [];
-    const bulk = changes.length > 1000 && changes.length > this.items.size / 3;
+    this.selectionCache = undefined;
+    this.layers = undefined;
+    this.window = undefined;
+    const bulk =
+      changes.length > 1000 &&
+      changes.length > this.items.size / 3 &&
+      changes.some((d) => !d.old || !d.next || !sameGeometry(d.old, d.next));
     for (const d of changes) {
       const id = (d.old || d.next)!.uid;
       this.install(id, forward ? d.next : d.old, !bulk);
       ids.push(id);
     }
     if (bulk) this.index.clear().load([...this.entries.values()]);
-    this.changed(ids);
+    this.changed(ids, changes, forward);
   }
   commit(next: Item[], remove: string[] = []) {
     const changes: Delta[] = remove
@@ -318,7 +423,8 @@ export class Scene {
     if (!d) return;
     this.apply(d, redo);
     (redo ? this.past : this.future).push(d);
-    this.selected = new Set(
+    this.selectionCache = undefined;
+    this.selection = new Set(
       d
         .map((x) => (redo ? x.next : x.old)?.uid)
         .filter((v): v is string => !!v),
@@ -363,7 +469,7 @@ export class Scene {
     );
   }
   stack(mode: string) {
-    const list = [...this.items.values()].sort(order),
+    const list = [...this.ordered],
       sel = (a: Item) => this.selected.has(a.uid) && !a.locked;
     const front = mode === "front" || mode === "up";
     if (!front) list.reverse();
@@ -381,6 +487,7 @@ export class Scene {
   arrange(mode: string, gap = 24) {
     const items = this.chosen.filter((a) => !a.locked).sort(order);
     if (!items.length) return;
+    const rects = new Map(items.map((a) => [a, this.entries.get(a.uid)!]));
     const b = union(items),
       cols = Math.ceil(Math.sqrt(items.length));
     const w = Math.max(...items.map((a) => a.w)),
@@ -399,16 +506,19 @@ export class Scene {
     const field = horizontal ? "x" : "y",
       start = horizontal ? "minX" : "minY",
       end = horizontal ? "maxX" : "maxY";
-    items.sort((a, b) => box(a)[start] - box(b)[start]);
+    items.sort((a, b) => rects.get(a)![start] - rects.get(b)![start]);
     let cursor = b[start];
     const space =
       (b[end] -
         b[start] -
-        items.reduce((n, a) => n + box(a)[end] - box(a)[start], 0)) /
+        items.reduce(
+          (n, a) => n + rects.get(a)![end] - rects.get(a)![start],
+          0,
+        )) /
       Math.max(1, items.length - 1);
     this.commit(
       items.map((a) => {
-        const rect = box(a),
+        const rect = rects.get(a)!,
           n = rect[end] - rect[start];
         const goal = ["left", "top"].includes(mode)
           ? b[start]

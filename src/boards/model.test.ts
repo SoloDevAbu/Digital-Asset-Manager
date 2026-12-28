@@ -1,3 +1,6 @@
+import { Lru } from "../library/resources";
+import { reprojection, surface } from "./camera";
+import { publish } from "./render";
 import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { box, initial, make, Scene, world, zoom, type Board } from "./model";
@@ -44,7 +47,7 @@ it("groups and orders independently copied objects, snaps and aligns", () => {
   expect(s.items.size).toBe(2);
   s.undo(true);
   expect(s.items.size).toBe(4);
-  s.selected.clear();
+  s.deselect();
   expect(
     snap(s, box(b), { x: -4, y: 0 }, 1, false).guides.length,
   ).toBeGreaterThan(0);
@@ -178,5 +181,332 @@ it("leases verified library fonts and releases the registration", async () => {
   } finally {
     vi.unstubAllGlobals();
     Reflect.deleteProperty(document, "fonts");
+  }
+});
+
+it("uses ordered spatial neighborhoods across moves, style changes and history", () => {
+  const list = Array.from({ length: 3000 }, (_, i) =>
+    make(
+      "rect",
+      { x: (i % 100) * 10, y: Math.floor(i / 100) * 10 },
+      { layer: i, group: "block", angle: i % 8 },
+    ),
+  );
+  const s = new Scene(list),
+    area = { minX: 0, maxX: 40, minY: 0, maxY: 30 };
+  const check = () => {
+    expect(s.viewport(area)).toEqual(s.visible(area));
+    expect(s.viewport({ ...area, minX: 6 })).toEqual(
+      s.visible({ ...area, minX: 6 }),
+    );
+    expect(s.current.bounds).toEqual(s.bounds);
+  };
+  s.select([list[0]]);
+  check();
+  const front = s.hit({ x: 5, y: 5 }, 1)!;
+  s.commit([{ ...front, layer: -1, locked: true }]);
+  expect(s.current.locked).toBe(true);
+  check();
+  s.commit(s.chosen.map((a) => ({ ...a, x: a.x - 200, y: a.y - 40 })));
+  check();
+  for (let i = 0; i < 5; i++) {
+    s.undo();
+    check();
+    s.undo(true);
+    check();
+  }
+  s.dispose();
+  expect(s.viewport(area)).toEqual([]);
+  expect(s.chosen).toEqual([]);
+});
+it("keeps a camera gesture from postponing edits and preserves concurrent changes on retry", async () => {
+  vi.useFakeTimers();
+  try {
+    const list = Array.from({ length: 128 }, (_, i) =>
+      make("note", { x: i, y: 0 }),
+    );
+    const s = new Scene(list);
+    const writer = new Writer(
+      1,
+      { id: 8, revision: 2 } as Board,
+      s,
+      () => initial,
+      () => {},
+    );
+    s.changed = (ids, deltas, f) =>
+      writer.change(ids, false, undefined, deltas, f);
+    const writes: any[] = [];
+    vi.mocked(invoke).mockImplementation(async (cmd, args: any) => {
+      if (cmd !== "board_command") return;
+      writes.push(args.request);
+      if (writes.length === 1) {
+        s.commit([{ ...s.items.get(list[0].uid)!, text: "new" }]);
+        throw Error("storage full");
+      }
+      if (writes.length === 2)
+        s.commit([{ ...s.items.get(list[1].uid)!, text: "later" }]);
+      return writes.length + 1;
+    });
+    s.commit(list.map((a) => ({ ...a, x: a.x - 5 })));
+    await vi.advanceTimersByTimeAsync(300);
+    writer.change();
+    await vi.advanceTimersByTimeAsync(60);
+    expect(writes[0].data.positions).toHaveLength(128);
+    await writer.flush();
+    expect(writes.map((w) => w.expected)).toEqual([2, 2, 3]);
+    expect(writes[1].data.positions).toHaveLength(127);
+    expect(writes[1].data.changes).toMatchObject([{ text: "new", x: -5 }]);
+    expect(writes[2].data.changes).toMatchObject([{ text: "later", x: -4 }]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("detaches pending decodes when switching libraries, including synchronous cache hits", async () => {
+  let close = () => {};
+  const release = vi.fn(),
+    redraw = vi.fn(),
+    clear = vi.fn();
+  const a = make("asset", initial, { asset: 1 });
+  const scene = new Scene([a], [{ id: 1, preview: 4 } as Asset]);
+  vi.stubGlobal(
+    "Image",
+    class {
+      set src(url: string) {
+        if (url.startsWith("data:image/")) clear();
+      }
+    },
+  );
+  try {
+    const cache = {
+      onDispose(fn: () => void) {
+        close = fn;
+        return () => {};
+      },
+      load(_id: number, _tier: number, _p: number, cb: Function) {
+        cb({ acquire: () => "blob:test", release });
+      },
+    } as unknown as Thumbs;
+    const resources = new Resources(scene, cache, 1, redraw);
+    resources.begin();
+    resources.read(a, 400);
+    resources.end();
+    close();
+    resources.dispose();
+    await Promise.resolve();
+    expect(clear).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+    expect(redraw).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it("shares full tier decodes with export and drops offscreen large surfaces", async () => {
+  const release = vi.fn(),
+    clear = vi.fn();
+  const a = make("asset", initial, { asset: 1 });
+  const scene = new Scene([a], [{ id: 1, preview: 4 } as Asset]);
+  vi.stubGlobal(
+    "Image",
+    class {
+      naturalWidth = 1440;
+      naturalHeight = 1440;
+
+      onload?: () => void;
+      set src(url: string) {
+        if (url.startsWith("data:image/")) clear();
+        this.onload?.();
+      }
+    },
+  );
+  try {
+    const load = vi.fn((_id: number, _tier: number, _p: number, cb: Function) =>
+      cb({ acquire: () => "blob:test", release }),
+    );
+    const r = new Resources(scene, { load } as unknown as Thumbs, 1, () => {});
+    const first = await r.exact(a);
+    const tx = r.exportSession();
+    expect(await tx.exact(a)).toBe(first);
+    tx.dispose();
+    expect(load).toHaveBeenCalledOnce();
+    expect(clear).not.toHaveBeenCalled();
+    r.begin();
+    r.end();
+    expect(clear).toHaveBeenCalledOnce();
+    r.dispose();
+    expect(release).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it("bounds overscan and rejects uncovered or inaccurate camera reuse", () => {
+  const v = { ...initial, x: 42.2, y: 15.5 };
+  expect(reprojection(initial, v, 720, 540, 72)).toEqual({
+    x: -42.2,
+    y: -15.5,
+    z: 1,
+  });
+  expect(
+    reprojection(initial, { ...v, k: 0.92 }, 1024, 800, 72),
+  ).toBeUndefined();
+  expect(reprojection(initial, { ...v, k: 2 }, 720, 540, 72)).toBeUndefined();
+  expect(surface(4096, 4096, 2)).toEqual({ ratio: 1, pad: 0 });
+  const { ratio, pad } = surface(800, 600, 2);
+  expect(ratio).toBe(2);
+  expect(pad).toBe(72);
+});
+it("evicts by weight exactly once when lending memory to exports", () => {
+  const free = vi.fn(),
+    cache = new Lru<number, number>(48, (n) => n, free);
+  cache.set(1, 12);
+  cache.set(2, 8);
+  cache.set(3, 28);
+  cache.get(1);
+  cache.resize(32);
+  cache.delete(2);
+  cache.clear();
+  expect(free.mock.calls.map(([v]) => v)).toEqual([8, 28, 12]);
+});
+it("clears the backing store on encode failure and never publishes aborted work", async () => {
+  const a = make("rect", initial),
+    scene = new Scene([a]),
+    abort = new AbortController();
+  const draw = vi.fn();
+  const canvas = {
+    width: 0,
+    height: 0,
+    toBlob: (cb: Function) => cb(null),
+    getContext: () => new Proxy({}, { get: () => draw }),
+  };
+  const create = vi
+    .spyOn(document, "createElement")
+    .mockReturnValue(canvas as unknown as HTMLCanvasElement);
+  try {
+    const render = () =>
+      publish(
+        scene,
+        7,
+        {} as Thumbs,
+        "all",
+        "png",
+        1,
+        "transparent",
+        abort.signal,
+      );
+    await expect(render()).rejects.toThrow("24 MiB");
+    expect([canvas.width, canvas.height]).toEqual([1, 1]);
+    abort.abort();
+    expect(await render()).toBe(false);
+    expect(create).toHaveBeenCalledOnce();
+  } finally {
+    create.mockRestore();
+  }
+});
+
+it("never interprets teardown of a dirty scene as a deletion", async () => {
+  const a = make("text", initial);
+  const s = new Scene([a]);
+  const writer = new Writer(
+    7,
+    { id: 5, revision: 12 } as Board,
+    s,
+    () => initial,
+    () => {},
+  );
+  const send = vi.mocked(invoke);
+  send.mockClear();
+  send.mockImplementation(async () => 13);
+  s.changed = (ids, deltas, f) =>
+    writer.change(ids, false, undefined, deltas, f);
+  const edit = { ...a, text: "recovery" };
+  s.commit([edit]);
+  s.dispose();
+  await writer.flush();
+  expect(send).toHaveBeenCalledWith(
+    "board_command",
+    expect.objectContaining({
+      session: 7,
+      request: expect.objectContaining({
+        id: 5,
+        expected: 12,
+        data: expect.objectContaining({ changes: [edit] }),
+      }),
+    }),
+  );
+});
+
+it("drains a bounded decode window without needing intermediate screen repaints", async () => {
+  const photos = Array.from({ length: 100 }, (_, i) =>
+    make("asset", initial, { asset: i + 1 }),
+  );
+  const scene = new Scene(
+    photos,
+    photos.map((_, i) => ({ id: i + 1, preview: i + 1 }) as Asset),
+  );
+  const complete: Array<() => void> = [];
+  const load = vi.fn(
+    (_id: number, _tier: number, _p: number, cb: (image: null) => void) => {
+      complete.push(() => cb(null));
+      return () => {};
+    },
+  );
+  const r = new Resources(scene, { load } as unknown as Thumbs, 1, () => {});
+  r.begin();
+  for (const a of photos) r.read(a, 90);
+  r.end();
+  expect(load).toHaveBeenCalledTimes(5);
+  for (let n = 0; n < 48; n++) {
+    expect(complete.length).toBeLessThanOrEqual(5);
+    complete.shift()!();
+    await Promise.resolve();
+  }
+  expect(load).toHaveBeenCalledTimes(48);
+  expect(complete).toHaveLength(0);
+  r.begin();
+  for (const a of photos) r.read(a, 90);
+  r.end();
+  expect(load).toHaveBeenCalledTimes(53);
+  r.dispose();
+  complete.forEach((done) => done());
+  await Promise.resolve();
+  expect(load).toHaveBeenCalledTimes(53);
+});
+
+it("skips a clean cover but invalidates it when a reference disappears", async () => {
+  const { Controller } = await import("./controller");
+  const a = make("asset", initial, { asset: 1 });
+  const open = (removed: boolean) =>
+    new Controller(
+      {
+        objects: [removed ? { ...a, asset: undefined } : a],
+        assets: removed ? [] : [{ id: 1 }],
+        view: "{}",
+        background: "#ffffff",
+        hasThumbnail: true,
+      } as Board,
+      1,
+      {} as Thumbs,
+      () => {},
+      () => {},
+      () => {},
+    );
+  const clean = open(false);
+  expect(clean.snapshot()).toBeUndefined();
+  clean.dispose();
+  const stale = open(true);
+  const ctx = new Proxy({}, { get: () => () => {} });
+  const el = {
+    width: 0,
+    height: 0,
+    getContext: () => ctx,
+    toDataURL: () => "updated",
+  };
+  const create = vi
+    .spyOn(document, "createElement")
+    .mockReturnValue(el as unknown as HTMLCanvasElement);
+  try {
+    expect(stale.snapshot()).toBe("updated");
+  } finally {
+    create.mockRestore();
+    stale.dispose();
   }
 });

@@ -2,6 +2,8 @@ import {
   Scene,
   uid,
   box,
+  shiftBounds,
+  intersects,
   fit,
   initial,
   make,
@@ -25,6 +27,7 @@ import {
   snap,
   type Guide,
 } from "./interaction";
+import { reprojection, surface } from "./camera";
 import { Resources } from "./resources";
 import { drawObject } from "./render";
 import { Writer, type Status } from "./store";
@@ -61,6 +64,15 @@ export class Controller {
   private mapScale = 1;
   private copied: Item[] = [];
   private stats = 0;
+  private offset?: Point;
+  private pad = 0;
+  private painted?: View;
+  private settle?: ReturnType<typeof setTimeout>;
+  private dirty = true;
+  private cameraActive = false;
+  private deferredMedia = false;
+  private zoomLabel = "";
+  private coverChanged = false;
   width = 1;
   height = 1;
   tool: Kind | "select" | "hand" = "select";
@@ -74,36 +86,76 @@ export class Controller {
     status: (s: Status, error?: string) => void,
     public error: (s: string) => void,
   ) {
+    this.initialBackground = board.background;
+    // Trash and ON DELETE SET NULL can change the poster independently of
+    // board revisions. Refresh it on close even without an object edit.
+    this.coverChanged =
+      !!board.hasThumbnail &&
+      (board.assets.some((asset) => asset.trashed) ||
+        board.objects.some(
+          (item) =>
+            (item.kind === "asset" && item.asset == null) ||
+            item.family === "missing",
+        ));
     this.scene = new Scene(board.objects, board.assets);
     board.objects = [];
     board.assets = [];
     this.view = { ...initial, ...JSON.parse(board.view) };
+    if (
+      ![this.view.x, this.view.y].every(
+        (n) => Number.isFinite(n) && Math.abs(n) <= 1e12,
+      ) ||
+      !Number.isFinite(this.view.k) ||
+      this.view.k < 0.001 ||
+      this.view.k > 16
+    )
+      this.view = { ...initial };
     this.save = new Writer(session, board, this.scene, () => this.view, status);
     this.scene.error = error;
-    this.scene.changed = (ids) => {
+    this.scene.changed = (ids, deltas, forward) => {
       this.mapImage = undefined;
-      this.save.change(ids);
+      this.coverChanged = true;
+      this.save.change(ids, false, undefined, deltas, forward);
       this.draw();
       ui();
     };
-    this.media = new Resources(this.scene, cache, session, this.draw);
+    this.media = new Resources(this.scene, cache, session, () => {
+      // Media can finish on every frame of a dense pan. Let the next
+      // required raster or the final settle paint collect those updates.
+      if (this.cameraActive) this.deferredMedia = true;
+      else this.draw();
+    });
   }
   mount(c: HTMLCanvasElement) {
     this.canvas = c;
     this.closed = false;
     const resize = () => {
-      this.width = c.clientWidth;
-      this.height = c.clientHeight;
-      const ratio = Math.min(
-        devicePixelRatio || 1,
-        Math.sqrt(16777216 / (this.width * this.height)),
-      );
-      c.width = Math.max(1, Math.round(this.width * ratio));
-      c.height = Math.max(1, Math.round(this.height * ratio));
+      const w = c.parentElement!.clientWidth,
+        h = c.parentElement!.clientHeight;
+      if (!w || !h) return;
+      const { ratio, pad } = surface(w, h, devicePixelRatio || 1);
+      const cw = w + 2 * pad,
+        ch = h + 2 * pad;
+      if (
+        this.width === w &&
+        this.height === h &&
+        this.pad === pad &&
+        c.width === Math.round(cw * ratio) &&
+        c.height === Math.round(ch * ratio)
+      )
+        return;
+      this.width = w;
+      this.height = h;
+      this.pad = pad;
+      c.style.inset = -pad + "px";
+      c.style.width = cw + "px";
+      c.style.height = ch + "px";
+      c.width = Math.max(1, Math.round(cw * ratio));
+      c.height = Math.max(1, Math.round(ch * ratio));
       this.draw();
     };
     this.listener = new ResizeObserver(resize);
-    this.listener.observe(c);
+    this.listener.observe(c.parentElement!);
     resize();
     c.addEventListener("wheel", this.wheel, { passive: false });
   }
@@ -112,32 +164,84 @@ export class Controller {
     this.listener?.disconnect();
     if (this.animation) cancelAnimationFrame(this.animation);
     this.animation = 0;
+    clearTimeout(this.settle);
+    this.motion = undefined;
+    this.preview.clear();
+    this.copied = [];
+    this.drag = undefined;
+    this.touches.clear();
     this.media.dispose();
+    this.scene.dispose();
     this.mapImage = undefined;
     if (this.canvas) {
       this.canvas.removeEventListener("wheel", this.wheel);
       this.canvas.width = this.canvas.height = 1;
+      this.canvas = undefined;
     }
   }
-  draw = () => {
+  draw = () => this.request(false);
+  private request(camera: boolean) {
+    if (!camera) this.dirty = true;
+    else this.cameraActive = true;
     if (!this.animation && !this.closed)
       this.animation = requestAnimationFrame(() => {
         const motion = this.motion;
         this.motion = undefined;
         if (motion) this.motionNow(motion);
         this.animation = 0;
-        this.paint();
+        const el = this.canvas;
+        if (!el) return;
+        const base = this.painted;
+        const t =
+          !this.dirty &&
+          base &&
+          !this.view.map &&
+          (!this.scene.selected.size || base.k === this.view.k) &&
+          !this.marquee &&
+          !this.guides.length &&
+          reprojection(base, this.view, this.width, this.height, this.pad);
+        clearTimeout(this.settle);
+        if (t) {
+          el.style.transform =
+            "translate3d(" + t.x + "px," + t.y + "px,0) scale(" + t.z + ")";
+        } else {
+          this.dirty = false;
+          this.painted = this.view;
+          if (el.style.transform) el.style.transform = "";
+          this.deferredMedia = false;
+          this.paint();
+        }
+        if (this.cameraActive) {
+          this.settle = setTimeout(() => {
+            this.cameraActive = false;
+            if (t || this.deferredMedia) this.draw();
+          }, 90);
+        }
+        el.dataset.frames = String(++this.stats);
+        const label = Number((this.view.k * 100).toFixed(1)) + "%";
+        if (this.zoomLabel !== label || this.present) {
+          const meter = el.parentElement?.querySelector("[data-zoom]");
+          if (meter) meter.textContent = label;
+          this.zoomLabel = meter ? label : "";
+        }
       });
-  };
+  }
   setView(v: Partial<View>) {
-    this.view = { ...this.view, ...v };
-    this.draw();
+    const old = this.view;
+    if (
+      Object.keys(v).every(
+        (key) => v[key as keyof View] === old[key as keyof View],
+      )
+    )
+      return;
+    this.view = { ...old, ...v };
+    this.request(old.grid === this.view.grid && old.map === this.view.map);
     this.save.change();
   }
   fit(selection = false) {
     this.setView(
       fit(
-        union(selection ? this.scene.chosen : this.scene.items.values()),
+        selection ? this.scene.current.bounds : this.scene.bounds,
         this.width,
         this.height,
       ),
@@ -149,7 +253,7 @@ export class Controller {
     this.ui();
   }
   point(client: Point) {
-    const r = this.canvas!.getBoundingClientRect();
+    const r = this.canvas!.parentElement!.getBoundingClientRect();
     return {
       x: client.x - r.left - this.width / 2,
       y: client.y - r.top - this.height / 2,
@@ -157,8 +261,7 @@ export class Controller {
   }
   private wheel = (e: WheelEvent) => {
     e.preventDefault();
-    const p = this.point({ x: e.clientX, y: e.clientY }),
-      v = this.view;
+    const v = this.view;
     const f = e.deltaMode ? 16 : 1;
     if (
       e.ctrlKey ||
@@ -166,7 +269,11 @@ export class Controller {
       (!e.shiftKey && !e.deltaX && Math.abs(e.deltaY) >= 80)
     )
       this.setView(
-        zoom(v, p, v.k * Math.exp(-e.deltaY * f * (e.ctrlKey ? 0.008 : 0.002))),
+        zoom(
+          v,
+          this.point({ x: e.clientX, y: e.clientY }),
+          v.k * Math.exp(-e.deltaY * f * (e.ctrlKey ? 0.008 : 0.002)),
+        ),
       );
     else
       this.setView({
@@ -233,27 +340,32 @@ export class Controller {
         this.insert(this.tool, start);
         return;
       }
-      const current = s.chosen;
-      if (current.length && !current.some((a) => a.locked))
-        handle = handles(union(current), this.view.k).findIndex(
+      const current = s.current;
+      if (current.items.length && !current.locked)
+        handle = handles(current.bounds, this.view.k).findIndex(
           (q) => distance(start, q) * this.view.k < 10,
         );
       const item = s.hit(start, this.view.k);
       if (handle >= 0) mode = "transform";
       else if (item) {
         if (shift && s.selected.has(item.uid)) {
-          s.members(item).forEach((id) => s.selected.delete(id));
+          s.deselect(item);
           this.update();
           return;
         }
         if (!s.selected.has(item.uid)) s.select([item], shift);
         mode = "transform";
       } else {
-        if (!shift) s.selected.clear();
+        if (!shift) s.deselect();
         mode = "box";
       }
     }
-    const items = s.chosen.filter((a) => !a.locked);
+    const items =
+      mode !== "transform"
+        ? []
+        : s.current.locked
+          ? s.chosen.filter((a) => !a.locked)
+          : s.chosen;
     this.drag = {
       mode,
       point: p,
@@ -261,7 +373,7 @@ export class Controller {
       shift,
       items,
       handle,
-      b: union(items),
+      b: items === s.chosen ? s.current.bounds : union(items),
       view: this.view,
     };
     this.update();
@@ -271,7 +383,7 @@ export class Controller {
       if (this.touches.size > 1) this.motionNow(e);
       else {
         this.motion = e;
-        this.draw();
+        this.request(this.drag?.mode === "pan");
       }
     }
   }
@@ -306,8 +418,12 @@ export class Controller {
       this.draw();
       return;
     }
-    if (!g.items.length || (distance(g.point, p) < 2 && !this.preview.size))
+    if (
+      !g.items.length ||
+      (distance(g.point, p) < 2 && !this.preview.size && !this.offset)
+    )
       return;
+    this.guides = [];
     if (g.handle < 0 && g.view.snap && !e.altKey) {
       const { d, guides } = snap(
         this.scene,
@@ -318,6 +434,11 @@ export class Controller {
       );
       end = { x: g.start.x + d.x, y: g.start.y + d.y };
       this.guides = guides;
+    }
+    if (g.handle < 0) {
+      this.offset = { x: end.x - g.start.x, y: end.y - g.start.y };
+      this.draw();
+      return;
     }
     const next = gesture(g.items, g.b, g.start, end, g.handle, e.shiftKey);
     this.preview = new Map(next.map((a) => [a.uid, a]));
@@ -332,6 +453,13 @@ export class Controller {
       return;
     }
     if (!cancel && this.drag) {
+      if (this.offset) {
+        const { x, y } = this.offset;
+        if (x || y)
+          this.scene.commit(
+            this.drag.items.map((a) => ({ ...a, x: a.x + x, y: a.y + y })),
+          );
+      }
       if (this.preview.size) this.scene.commit([...this.preview.values()]);
       if (this.marquee)
         this.scene.select(this.scene.visible(this.marquee), this.drag.shift);
@@ -342,6 +470,7 @@ export class Controller {
   clear() {
     this.motion = undefined;
     this.drag = undefined;
+    this.offset = undefined;
     this.preview.clear();
     this.guides = [];
     this.marquee = undefined;
@@ -396,7 +525,7 @@ export class Controller {
       this.changeZoom(this.view.k * (k === "-" ? 0.8 : 1.25));
     else if (k === "v" || k === "h") this.pick(k === "h" ? "hand" : "select");
     else if (k === "escape") {
-      s.selected.clear();
+      s.deselect();
       this.clear();
       this.pick("select");
     } else if (k.startsWith("arrow")) {
@@ -414,22 +543,31 @@ export class Controller {
     e.preventDefault();
     this.update();
   }
+  private initialBackground: string;
   snapshot() {
+    if (
+      !this.coverChanged &&
+      this.board.background === this.initialBackground &&
+      this.board.hasThumbnail
+    )
+      return;
     const nodes = this.scene.items;
     if (!nodes.size) return "";
     const canvas = document.createElement("canvas");
     canvas.width = 320;
     canvas.height = 200;
     const c = canvas.getContext("2d")!,
-      v = fit(union(nodes.values()), 320, 200, 8);
+      v = fit(this.scene.bounds, 320, 200, 8);
     c.fillStyle = this.board.background;
     c.fillRect(0, 0, 320, 200);
     c.translate(160, 100);
     c.scale(v.k, v.k);
     c.translate(-v.x, -v.y);
-    for (const a of [...nodes.values()].sort(order))
+    for (const a of this.scene.ordered)
       drawObject(c, a, this.media.cached(a), a.w * v.k < 5);
-    return canvas.toDataURL("image/jpeg", 0.7);
+    const thumbnail = canvas.toDataURL("image/jpeg", 0.7);
+    canvas.width = canvas.height = 1;
+    return thumbnail;
   }
   private minimap(c: CanvasRenderingContext2D) {
     const { width: w, height: h, view: v } = this;
@@ -437,7 +575,7 @@ export class Controller {
       const map = document.createElement("canvas");
       map.width = 180;
       map.height = 120;
-      this.mapBounds = union(this.scene.items.values());
+      this.mapBounds = this.scene.bounds;
       const pos = fit(this.mapBounds, 180, 120, 6);
       this.mapScale = pos.k;
       const ctx = map.getContext("2d")!;
@@ -479,14 +617,18 @@ export class Controller {
       h = this.height,
       s = this.scene,
       c = el.getContext("2d", { alpha: false })!;
-    c.setTransform(el.width / w, 0, 0, el.height / h, 0, 0);
+    const pad = this.pad,
+      cw = w + 2 * pad,
+      ch = h + 2 * pad;
+    c.setTransform(el.width / cw, 0, 0, el.height / ch, 0, 0);
     c.fillStyle = this.board.background;
-    c.fillRect(0, 0, w, h);
+    c.fillRect(0, 0, cw, ch);
+    c.translate(pad, pad);
     const range = {
-      minX: v.x - w / (2 * k),
-      minY: v.y - h / (2 * k),
-      maxX: v.x + w / (2 * k),
-      maxY: v.y + h / (2 * k),
+      minX: v.x - cw / (2 * k),
+      minY: v.y - ch / (2 * k),
+      maxX: v.x + cw / (2 * k),
+      maxY: v.y + ch / (2 * k),
     };
     c.save();
     c.translate(w / 2, h / 2);
@@ -508,23 +650,39 @@ export class Controller {
         )
           c.fillRect(x, y, 1.45 / k, 1.45 / k);
     }
-    const visible = s.visible(range).filter((a) => !this.preview.has(a.uid));
-    if (this.preview.size)
-      for (const a of this.preview.values()) {
-        const b = box(a);
-        if (
-          b.maxX >= range.minX &&
-          b.minX <= range.maxX &&
-          b.maxY >= range.minY &&
-          b.minY <= range.maxY
-        )
-          visible.push(a);
-      }
-    const count = visible.reduce((n, a) => n + Number(!!a.asset), 0);
+    let visible = s.viewport(range);
+    const offset = this.offset;
+    const moving = (a: Item) => !a.locked && s.selected.has(a.uid);
+    if (offset) {
+      // Inverse query: only visit translated objects that enter the viewport.
+      const sources = s.visible(shiftBounds(range, -offset.x, -offset.y));
+      visible = visible.filter((a) => !moving(a));
+      for (const a of sources) if (moving(a)) visible.push(a);
+      visible.sort(order);
+    } else if (this.preview.size) {
+      visible = visible.filter((a) => !this.preview.has(a.uid));
+      for (const a of this.preview.values())
+        if (intersects(box(a), range)) visible.push(a);
+      visible.sort(order);
+    }
+    // Padding is a prefetch margin. It must never downgrade visible photos.
+    const inset = pad / k;
+    const onScreen = {
+      minX: range.minX + inset,
+      minY: range.minY + inset,
+      maxX: range.maxX - inset,
+      maxY: range.maxY - inset,
+    };
+    const count = visible.reduce(
+      (n, a) => n + Number(!!a.asset && intersects(box(a), onScreen)),
+      0,
+    );
     const ceiling =
       count <= 4 ? 1440 : count <= 30 ? 512 : count <= 80 ? 320 : 128;
     this.media.begin();
-    for (const a of visible.sort(order)) {
+    for (const a of visible) {
+      const translated = offset && moving(a);
+      if (translated) c.translate(offset.x, offset.y);
       const tiny = Math.max(a.w, a.h) * k < 14;
       const ref = a.asset ? s.refs.get(a.asset) : undefined;
       const media = tiny
@@ -562,16 +720,20 @@ export class Controller {
         c.textBaseline = "bottom";
         c.fillText(a.text || "Frame", a.x, a.y - 6 / k);
       }
+      if (translated) c.translate(-offset.x, -offset.y);
     }
     this.media.end();
     if (!this.present) {
       c.lineWidth = 1.6 / k;
       c.strokeStyle = "#7261ed";
-      const chosen = this.preview.size ? [...this.preview.values()] : s.chosen;
-      if (chosen.length) {
-        const b = union(chosen);
+      if (s.selected.size) {
+        const b = offset
+          ? shiftBounds(this.drag!.b, offset.x, offset.y)
+          : this.preview.size
+            ? union(this.preview.values())
+            : s.current.bounds;
         c.strokeRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
-        if (!chosen.some((a) => a.locked)) {
+        if (offset || this.preview.size || !s.current.locked) {
           c.beginPath();
           c.moveTo(mid(b).x, b.minY);
           c.lineTo(mid(b).x, b.minY - 30 / k);
@@ -607,8 +769,5 @@ export class Controller {
     c.restore();
     if (!this.present && v.map && s.items.size) this.minimap(c);
     el.dataset.visible = String(visible.length);
-    el.dataset.frames = String(++this.stats);
-    const meter = el.parentElement?.querySelector("[data-zoom]");
-    if (meter) meter.textContent = Number((k * 100).toFixed(1)) + "%";
   }
 }

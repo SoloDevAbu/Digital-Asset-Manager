@@ -1,6 +1,6 @@
 # Architecture
 
-[Moodboards](moodboards.md) adds schema 11 with session-scoped board transactions. The lazy workspace separates the RBush scene, gesture controller, Canvas 2D renderer, preview leases, incremental writer and React panels. Rust owns clipboard/file import and verified native publication.
+[Moodboards](moodboards.md) adds schema 11 with session-scoped board transactions. The lazy workspace separates the RBush scene, gesture controller, Canvas 2D renderer, preview leases, incremental writer and React panels. Rust owns clipboard/file import and verified native publication. The [Phase 12.1 profile](phase-12-1-performance.md) describes retained camera frames, resource disposal and coordinate-only patches on the same schema.
 
 [Image editing](image-editing.md) adds schema 10 and a lazy editor. One Rust render lane serializes image processing. The native chooser, selection revision, filename planner, access checks, task lease and imported content pipeline remain shared with earlier phases.
 

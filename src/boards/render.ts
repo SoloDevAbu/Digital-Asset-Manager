@@ -38,9 +38,9 @@ function text(c: Ctx, a: Item, font: string) {
     x = a.align === "center" ? a.w / 2 : a.align === "right" ? a.w - pad : pad;
   let y = pad;
   const cached = layout.get(a);
-  const lines: string[] = [];
+  const lines: string[] = cached?.font === font ? cached.lines : [];
   function draw(line: string) {
-    lines.push(line);
+    if (cached?.font !== font) lines.push(line);
     c.fillText(line, x, y, width);
     if (a.underline) {
       const len = Math.min(width, c.measureText(line).width);
@@ -92,9 +92,11 @@ export function drawObject(
     { x, y } = center(a);
   c.save();
   c.globalAlpha = a.opacity;
-  c.translate(x, y);
-  c.rotate(rad(a.angle));
-  c.translate(-w / 2, -h / 2);
+  if (a.angle) {
+    c.translate(x, y);
+    c.rotate(rad(a.angle));
+    c.translate(-w / 2, -h / 2);
+  } else c.translate(a.x, a.y);
   c.fillStyle = a.fill;
   c.strokeStyle = a.stroke || a.ink;
   c.lineWidth = a.line || 1;
@@ -159,10 +161,10 @@ export function exportPlan(scene: Scene, scope: string) {
   const frame = scene.chosen.find((a) => a.kind === "frame");
   const nodes =
     scope === "selection"
-      ? scene.chosen
+      ? [...scene.chosen].sort(order)
       : scope === "frame" && frame
         ? scene.visible(box(frame))
-        : [...scene.items.values()];
+        : scene.ordered;
   if (!nodes.length || (scope === "frame" && !frame))
     throw Error("Choose board content first.");
   const b =
@@ -175,7 +177,7 @@ export function exportPlan(scene: Scene, scope: string) {
     b.maxY += pad;
   }
   return {
-    nodes: nodes.sort(order),
+    nodes,
     bounds: b,
     frame: scope === "frame" ? frame : undefined,
   };
@@ -189,16 +191,20 @@ export async function publish(
   scale: number,
   bg: string,
   signal: AbortSignal,
+  screen?: Resources,
 ) {
   const { nodes, bounds: b, frame } = exportPlan(scene, scope);
   const { width, height } = dimensions(b, scale);
+  if (signal.aborted) return false;
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const assets = new Resources(scene, cache, session, () => {});
+
+  const assets =
+    screen?.exportSession() ?? new Resources(scene, cache, session, () => {});
   const cancel = () => assets.dispose();
   signal.addEventListener("abort", cancel);
   try {
+    canvas.width = width;
+    canvas.height = height;
     const c = canvas.getContext("2d")!;
     if (bg !== "transparent") {
       c.fillStyle = bg;
@@ -213,7 +219,8 @@ export async function publish(
       c.rotate(-rad(frame.angle));
       c.translate(-o.x, -o.y);
     }
-    let n = 0;
+    let n = 0,
+      last = performance.now();
     for (const a of nodes) {
       if (signal.aborted) return false;
       if (
@@ -223,7 +230,8 @@ export async function publish(
         a.family === "missing"
       )
         throw Error("Replace missing or trashed media before exporting.");
-      const media = await assets.exact(a);
+      const media = a.asset || a.font ? await assets.exact(a) : undefined;
+      if (signal.aborted) return false;
       if (a.font && !media?.face)
         throw Error("Font unavailable. Choose another font.");
       drawObject(
@@ -233,8 +241,10 @@ export async function publish(
         false,
         a.asset ? scene.refs.get(a.asset)?.format : undefined,
       );
-      if (++n % 150 === 0)
+      if ((++n % 16 === 0 || media) && performance.now() - last >= 8) {
         await new Promise((resolve) => setTimeout(resolve, 0));
+        last = performance.now();
+      }
     }
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(
@@ -243,6 +253,11 @@ export async function publish(
         0.96,
       ),
     );
+    // Release the backing store and export-only leases before encoding IPC
+    // or awaiting a potentially long native save dialog.
+    canvas.width = canvas.height = 1;
+    assets.dispose();
+    if (signal.aborted) return false;
     if (!blob || blob.size > 24 * 1048576)
       throw Error("Output exceeds 24 MiB. Reduce scale.");
     const image = await new Promise<string>((resolve, reject) => {
@@ -253,6 +268,9 @@ export async function publish(
     });
     if (signal.aborted) return false;
     return await invoke<boolean>("board_export", { session, format, image });
+  } catch (e) {
+    if (signal.aborted) return false;
+    throw e;
   } finally {
     signal.removeEventListener("abort", cancel);
     assets.dispose();

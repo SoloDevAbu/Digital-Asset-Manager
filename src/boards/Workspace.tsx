@@ -435,7 +435,8 @@ function Studio({
     try {
       if (abandon) await c.save.discard();
       else {
-        c.save.change([], false, c.snapshot());
+        const thumbnail = c.snapshot();
+        if (thumbnail !== undefined) c.save.change([], false, thumbnail);
         await c.save.flush();
       }
       if (document.fullscreenElement) await document.exitFullscreen();
