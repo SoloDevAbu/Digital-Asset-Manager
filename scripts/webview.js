@@ -1157,6 +1157,87 @@
       }),
     );
   }
+  // Requires isolated, pre-verified model packages and a fresh fixture library.
+  async function localIntelligence() {
+    const invoke = (action, data = {}) =>
+      window.__TAURI_INTERNALS__.invoke("local_ai", {
+        session: 1,
+        action,
+        data,
+      });
+    const press = async (text) => {
+      const b = [...document.querySelectorAll(".local-ai button")].find(
+        (el) => el.textContent.trim() === text && !el.disabled,
+      );
+      if (!b) throw Error("AI control unavailable " + text);
+      b.click();
+      await sleep(180);
+    };
+    await mark("ai-disabled");
+    await sleep(3500);
+    await importFiles();
+    await wait('.tile[data-managed="true"]');
+    await ready();
+    const status = await invoke("status");
+    if (!status.images || status.vision || status.ocr)
+      throw Error("Expected unindexed imported images");
+    find('[aria-label="Semantic search"]').click();
+    await wait(".ai-packages input");
+    for (const box of document.querySelectorAll(".ai-packages input"))
+      if (!box.checked) {
+        box.click();
+        await sleep(100);
+      }
+    await mark("ai-index");
+    const begin = performance.now();
+    await press("Enable AI");
+    await wait(".ai-row select");
+    await press("Pause");
+    const paused = await invoke("status");
+    await sleep(500);
+    if ((await invoke("status")).vision !== paused.vision)
+      throw Error("Index advanced while paused");
+    await press("Resume");
+    find('.dialog [aria-label="Dismiss"]').click();
+    const frames = [];
+    let previous = performance.now();
+    while (true) {
+      for (let j = 0; j < 12; j++) {
+        find(".grid-scroll").scrollTop += 15;
+        await frame();
+        frames.push(performance.now() - previous);
+        previous = performance.now();
+      }
+      const now = await invoke("status");
+      if (now.errors.some(Boolean))
+        throw Error("Inference failed " + JSON.stringify(now));
+      if (now.vision === status.images && now.ocr === status.total) break;
+      if (performance.now() - begin > 120000)
+        throw Error("Index timed out " + JSON.stringify(now));
+    }
+    const duration = performance.now() - begin;
+    await mark("ai-search");
+    find('[aria-label="Semantic search"]').click();
+    enter(await wait('[aria-label="Semantic query"]'), "a cup of coffee");
+    const t = performance.now();
+    await press("Search by meaning");
+    await wait(".ai-results button");
+    const query = performance.now() - t;
+    await press("Settings");
+    await press("Disable AI");
+    await mark("ai-recovery");
+    await sleep(5000);
+    frames.sort((a, b) => a - b);
+    await send(
+      JSON.stringify({
+        images: status.images,
+        duration,
+        query,
+        p50: frames[Math.floor(frames.length / 2)],
+        p95: frames[Math.floor(frames.length * 0.95)],
+      }),
+    );
+  }
   try {
     await wait(".tile");
     if (!find(".mode-Grid .tile"))
@@ -1167,6 +1248,10 @@
       await wait("footer .ready");
       await Promise.all([...document.images].map((img) => img.decode()));
       await mark("initial-images");
+    }
+    if (window.__benchmark && window.previewMode === "ai-soak") {
+      await localIntelligence();
+      return;
     }
     const start = performance.now();
     find(".tile").click();

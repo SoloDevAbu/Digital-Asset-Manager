@@ -1,5 +1,7 @@
 # Digital Asset Manager
 
+Open **Settings → Local AI** for optional offline semantic search, visual matches, tag suggestions and English OCR. See [installation, privacy and controls](docs/local-ai.md). All other features work without models.
+
 Open **External integrations** beside Import to connect a browser, import from the clipboard or watch a folder. Drag copies out using the selection grip. See [development packages, setup and privacy](docs/integrations.md).
 
 Open **Moodboards** to arrange library references, type, notes and color palettes on a local infinite canvas. Drag a selection onto the sidebar entry, or open the board’s asset drawer. Press 1 to fit everything and 2 to zoom to a selection. See [editing, export and recovery](docs/moodboards.md).

@@ -282,3 +282,12 @@ mod tests {
         assert!(index.lookup(b, 15, &HashSet::from([(1, 2)])).is_none());
     }
 }
+
+pub(crate) fn near(a: [u8; 16], rgb: u32, b: [u8; 16], other: u32) -> bool {
+    let key = |bits, rgb| Key {
+        bits: u128::from_le_bytes(bits),
+        rgb,
+        id: 0,
+    };
+    key(a, rgb).distance(key(b, other)) <= 7
+}

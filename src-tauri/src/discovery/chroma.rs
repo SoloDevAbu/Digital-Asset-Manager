@@ -13,6 +13,7 @@ fn color_field(r: &Rule) -> bool {
             | Field::Brightness
             | Field::Saturation
             | Field::Indexed
+            | Field::Ocr
     ) || r.children.iter().any(color_field)
 }
 pub fn revision(db: &Connection, q: &Query, revision: i64) -> Result<i64> {

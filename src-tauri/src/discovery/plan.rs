@@ -226,6 +226,11 @@ impl Builder<'_> {
                         UNION ALL SELECT m.asset FROM places p CROSS JOIN asset_collections m ON m.collection=p.ref WHERE places MATCH ? AND p.kind='collection')")
                 }
             }
+            Ocr => {
+                ensure!(r.op == Op::Eq, "Use equals for OCR");
+                self.put(literal(v));
+                "id IN (SELECT rowid FROM ai_text WHERE ai_text MATCH ?)".to_owned()
+            }
             Notes | Author | Copyright | License | Custom => {
                 let key = match field {
                     Custom => format!(

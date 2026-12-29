@@ -47,6 +47,7 @@ pub enum Field {
     Source,
     Extra,
     Notes,
+    Ocr,
     Author,
     Copyright,
     License,

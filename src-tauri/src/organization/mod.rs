@@ -259,6 +259,20 @@ pub(super) fn write(
         "batchRename" => batch::rename(&tx, r, ids, &mut check)?,
         "property" => metadata::change(&tx, r, ids, &mut check)?,
         "field" => metadata::definition(&tx, r)?,
+        "aiAccept" => {
+            ensure!(
+                r.kind == "tag"
+                    && !r.remove
+                    && r.mode.is_empty()
+                    && !r.name.trim().is_empty()
+                    && !r.name.contains([',', '\n']),
+                "Choose a single tag"
+            );
+            for id in ids {
+                ensure!(tx.execute("UPDATE ai_suggestions SET decision=? WHERE asset=? AND label=? AND decision IS NULL AND EXISTS(SELECT 1 FROM assets WHERE id=? AND trashed=0)",rusqlite::params![r.name,id,r.description,id])?==1,"Suggestion changed");
+            }
+            edits::assign(&tx, r, ids, &mut check)?;
+        }
         "assign" => edits::assign(&tx, r, ids, &mut check)?,
         "undo" | "redo" => edits::replay(&tx, r.action == "undo", &mut check)?,
         _ => nodes::change(&tx, r)?,

@@ -1,3 +1,5 @@
+import { ScanSearch } from "lucide-react";
+import { openAI } from "../ai/bridge";
 import { editable, editImage } from "../edit/open";
 import { Crop } from "lucide-react";
 import {
@@ -406,6 +408,16 @@ export default function Quick({
         {a && (
           <>
             <Info a={a} />
+            {!a.trashed && editable(a.format) && (
+              <Icon
+                icon={ScanSearch}
+                label="Find Visually Similar"
+                onClick={() => {
+                  close();
+                  openAI(a.id);
+                }}
+              />
+            )}
             {!a.trashed && editable(a.format) && (
               <Icon
                 icon={Crop}

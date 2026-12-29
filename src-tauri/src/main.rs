@@ -2,6 +2,7 @@
     not(any(debug_assertions, feature = "native-smoke", feature = "bench-ui")),
     windows_subsystem = "windows"
 )]
+mod ai;
 mod boards;
 mod catalog;
 mod color;
@@ -41,6 +42,7 @@ use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
 struct State {
+    ai: ai::Manager,
     integrations: integrations::Manager,
     editor: edit::Editor,
     review: Mutex<review::Results>,
@@ -178,6 +180,7 @@ async fn library_action(
             }
         }
         state.session.store(session, SeqCst);
+        state.ai.reset();
         state.viewer.clear();
         state.inspector.clear();
         state.font_scan.store(0, SeqCst);
@@ -417,6 +420,15 @@ fn metadata_pending(state: tauri::State<'_, Shared>, session: u64, dirty: bool) 
     }
 }
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--dam-encoder")
+    {
+        if ai::worker::serve().is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
     let builder = tauri::Builder::default()
         .manage(Arc::new(State::default()))
         .register_asynchronous_uri_scheme_protocol("dam", |ctx, req, responder| {
@@ -533,6 +545,8 @@ fn main() {
     };
     builder
         .invoke_handler(tauri::generate_handler![
+            ai::local_ai,
+            ai::ai_bytes,
             color_jobs::palette_info,
             color_jobs::color_index,
             color_jobs::save_palette,

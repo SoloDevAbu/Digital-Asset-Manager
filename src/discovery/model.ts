@@ -34,6 +34,7 @@ export const fields = {
   description: "Description",
   source: "Source URL",
   notes: "Notes",
+  ocr: "Recognized text",
   author: "Author",
   license: "License",
   copyright: "Copyright holder",

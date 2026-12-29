@@ -42,6 +42,15 @@ ttf-parser = {version="0.25.1",default-features=false,features= ["std", "opentyp
 brotli-decompressor = "6.4.2"
 flate2 = "1"
 
+# Optional local inference, activated per library at runtime.
+bytemuck = "1"
+candle-core = "=0.11.1"
+candle-nn = "=0.11.1"
+candle-transformers = "=0.11.1"
+instant-clip-tokenizer = {version="=0.1.0", default-features=false}
+sqlite-vec = "=0.1.9"
+ureq = {version="3",default-features=false,features= ["rustls", "platform-verifier"] }
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 native-smoke = []

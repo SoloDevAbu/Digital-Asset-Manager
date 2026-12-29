@@ -7,7 +7,10 @@
     "strict": true,
     "skipLibCheck": true,
     "types": ["vite/client", "node"],
-    "paths": { "@/*": ["./src/*"] }
+    "paths": {
+      "tesseract-wasm": ["./node_modules/tesseract-wasm/dist/index.d.ts"],
+      "@/*": ["./src/*"]
+    }
   },
   "include": ["src", "tests", "*.ts"]
 }
