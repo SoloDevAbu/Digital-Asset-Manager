@@ -1,16 +1,16 @@
 import { test, expect } from "@playwright/test";
+import { openOffline } from "./offline";
 import { preview } from "./demo";
 
 test("opt in to capture, manage watch defaults and explicitly paste offline", async ({
-  context,
+  baseURL,
   page,
 }) => {
   await page.addInitScript(preview, { total: 1000 });
-  await page.goto("/");
+  await openOffline(page, baseURL!);
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   await button("External integrations").click();
-  await context.setOffline(true);
   await button("Enable for this session").click();
   await expect(button("Disconnect")).toBeVisible();
   const modal = page.locator(".integrations");

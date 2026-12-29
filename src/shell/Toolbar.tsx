@@ -1,3 +1,5 @@
+import { ScanSearch } from "lucide-react";
+import { openAI } from "../ai/bridge";
 import { ColorSearch } from "../colors/ColorSearch";
 import { SearchBox } from "../discovery/Search";
 import { useFinder } from "../discovery/store";
@@ -86,6 +88,13 @@ export function Toolbar({
           <ChevronRight />
         </button>
         <h1>{title}</h1>
+        {lib && (
+          <Icon
+            icon={ScanSearch}
+            label="Semantic search"
+            onClick={() => openAI()}
+          />
+        )}
         <SearchBox key={lib?.session} input={search} />
         {lib && (
           <ColorSearch key={"colors-" + lib.session} session={lib.session} />

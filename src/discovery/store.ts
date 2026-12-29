@@ -98,15 +98,13 @@ export function useSearch(
   const execute = useCallback(
     (value: string, explicit = false) => {
       const next = value.trim();
+      let submitted: Query | undefined;
       if (options.text !== next) {
         const now = Date.now();
         const replace =
           !!next && !!options.text && now - lastInput.current < 900;
-        navigate(
-          { options: { ...options, text: next, relevance: true }, active },
-          undefined,
-          replace,
-        );
+        submitted = { ...options, text: next, relevance: true };
+        navigate({ options: submitted, active }, undefined, replace);
 
         lastInput.current = explicit ? 0 : now;
       } else if (explicit) lastInput.current = 0;
@@ -114,6 +112,7 @@ export function useSearch(
         void call("remember", { text: next, limit: prefs.limit })
           .then(() => remembered((v) => v + 1))
           .catch(() => {});
+      return submitted;
     },
     [options, active, navigate, call, prefs.limit],
   );

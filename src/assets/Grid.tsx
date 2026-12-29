@@ -647,6 +647,12 @@ export function Grid({
   }
   function command(action: string) {
     if (action === "gallery") change({ mode: "Gallery" });
+    else if (action === "semantic" && pick.focus)
+      window.dispatchEvent(
+        new CustomEvent("dam-ai", {
+          detail: { tab: "Search", id: pick.focus.asset.id },
+        }),
+      );
     else if (action === "editImage" && pick.focus)
       window.dispatchEvent(
         new CustomEvent("dam-edit-image", { detail: pick.focus.asset.id }),

@@ -79,6 +79,8 @@ function Count({ picks }: { picks: Picks }) {
   const { count: n } = usePick(picks);
   return <span>{count(n)} selected</span>;
 }
+import { enabled as aiEnabled } from "./ai/bridge";
+const AIWorkspace = lazy(() => import("./ai/Workspace"));
 const FontWorkspace = lazy(() => import("./fonts/Workspace"));
 const Integrations = lazy(() => import("./shell/Integrations"));
 const Review = lazy(() => import("./batch/Review"));
@@ -197,6 +199,24 @@ export function App() {
       prefs.group,
     ],
   );
+  const [aiView, showAI] = useState<{ id: number; tab: string }>();
+  const [mountedAI, mountAI] = useState(0);
+  useEffect(() => {
+    showAI(undefined);
+    if (!lib) return;
+    if (aiEnabled(lib)) mountAI(session);
+    const open = (e: Event) => {
+      if (pending()) {
+        fail("Finish the inspector edit first.");
+        return;
+      }
+      mountAI(session);
+      showAI((e as CustomEvent).detail);
+      setDialog("ai");
+    };
+    window.addEventListener("dam-ai", open);
+    return () => window.removeEventListener("dam-ai", open);
+  }, [session]);
   const [imageId, setEditing] = useState<number>();
   useEffect(() => {
     const start = (e: Event) => {
@@ -648,6 +668,26 @@ export function App() {
       }
     >
       <Discovery.Provider value={finder}>
+        {lib && mountedAI === session && (
+          <Suspense>
+            <AIWorkspace
+              key={session}
+              view={dialog === "ai" ? aiView : undefined}
+              close={() => setDialog("")}
+              refresh={() => {
+                const current = currentPages.current;
+                if (
+                  /ocr:/i.test(current.query.text) ||
+                  JSON.stringify(current.query.rules || {}).includes('"ocr"')
+                ) {
+                  current.invalidate();
+                  picks.clear();
+                  refresh((n) => n + 1);
+                }
+              }}
+            />
+          </Suspense>
+        )}
         {lib && (
           <Gestures
             key={session}
@@ -929,7 +969,7 @@ export function App() {
             />
           ) : (
             dialog &&
-            !["import", "files", "folders"].includes(dialog) && (
+            !["import", "files", "folders", "ai"].includes(dialog) && (
               <Settings
                 tab={dialog}
                 setTab={setDialog}

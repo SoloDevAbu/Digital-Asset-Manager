@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(
             lib.db
                 .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-            11
+            12
         );
         Ok(())
     }

@@ -9,6 +9,15 @@ export default defineConfig({
     {
       name: "local-document-resources",
       configResolved() {
+        for (const file of [
+          "tesseract-worker.js",
+          "tesseract-core.wasm",
+          "tesseract-core-fallback.wasm",
+        ])
+          cpSync(
+            "node_modules/tesseract-wasm/dist/" + file,
+            "public/ocr/" + file,
+          );
         for (const dir of ["cmaps", "standard_fonts", "wasm", "iccs"])
           cpSync("node_modules/pdfjs-dist/" + dir, "public/pdf/" + dir, {
             recursive: true,

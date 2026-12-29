@@ -1,3 +1,4 @@
+import { ScanSearch } from "lucide-react";
 import { editable } from "../edit/open";
 import { Crop } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -168,6 +169,9 @@ export function Context({
               {!a.trashed &&
                 editable(a.format) &&
                 row(Crop, "Edit Image", "editImage")}
+              {!a.trashed &&
+                editable(a.format) &&
+                row(ScanSearch, "Find Visually Similar", "semantic")}
               {row(FolderOpen, "Open with default application", "open")}
               {row(FolderOpen, reveal, "reveal")}
               {row(Info, "Show asset information", "info")}

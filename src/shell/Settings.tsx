@@ -1,3 +1,5 @@
+import { ScanSearch } from "lucide-react";
+import { openAI } from "../ai/bridge";
 import * as Dialog from "@radix-ui/react-dialog";
 import { OrganizationContext } from "../organization/store";
 import { useContext, useEffect, useState, type ReactNode } from "react";
@@ -205,6 +207,15 @@ export function Settings({
               {t}
             </Icon>
           ))}
+          {lib && (
+            <Icon
+              label="Local AI"
+              icon={ScanSearch}
+              onClick={() => openAI(0, "Settings")}
+            >
+              Local AI
+            </Icon>
+          )}
         </aside>
         <section>
           <h2>{tab}</h2>

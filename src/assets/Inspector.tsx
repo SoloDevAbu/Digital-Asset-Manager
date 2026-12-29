@@ -1,3 +1,4 @@
+const AIPanel = lazy(() => import("../ai/Panel"));
 import { Lru } from "../library/resources";
 import {
   Fragment,
@@ -508,6 +509,20 @@ function Panel({
                 {error && <p role="alert">{error}</p>}
                 {data && (
                   <>
+                    {single &&
+                      !single.trashed &&
+                      (data.mime?.startsWith("image/") ||
+                        single.format === "PDF") && (
+                        <Section initial={false} title="Local AI">
+                          <Suspense>
+                            <AIPanel
+                              key={session + "/" + single.id}
+                              id={single.id}
+                              image={single.format !== "PDF"}
+                            />
+                          </Suspense>
+                        </Section>
+                      )}
                     <Section title="General information">
                       {rows(general)}
                     </Section>

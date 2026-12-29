@@ -276,48 +276,7 @@ impl Library {
                 .collect::<rusqlite::Result<_>>()?;
             return Ok(view);
         }
-        let mut conditions = vec![if q.scope == "trash" {
-            "trashed=1"
-        } else {
-            "trashed=0"
-        }];
-        match q.scope.as_str() {
-            "fonts"=>conditions.push("format IN ('TTF','OTF','WOFF','WOFF2')"),
-            "unorganized"=>conditions.push("folder IS NULL AND NOT EXISTS(SELECT 1 FROM asset_collections WHERE asset=assets.id)"),
-            "unrated"=>conditions.push("id NOT IN (SELECT asset FROM ratings)"),
-            "viewed"=>conditions.push("id IN (SELECT asset FROM viewed)"),
-            s if s.starts_with("collection:") || s.starts_with("label:") || s.starts_with("rating:") || s.starts_with("nested:")=>{
-                let(kind,id)=s.split_once(':').unwrap();
-                args.push(id.parse::<i64>()?.to_string());
-                conditions.push(match kind{
-                    "collection"=>"id IN (SELECT asset FROM asset_collections WHERE collection=?)",
-                    "label"=>"id IN (SELECT asset FROM asset_labels WHERE label=?)",
-                    "rating"=>"id IN (SELECT asset FROM ratings WHERE stars=?)",
-                    _=>"folder IN (WITH RECURSIVE tree(id) AS (SELECT id FROM folders WHERE id=? UNION SELECT f.id FROM folders f JOIN tree ON f.parent=tree.id) SELECT id FROM tree)"
-                })
-            }
-            "favorites" => conditions.push("id IN (SELECT asset FROM favorites)"),
-            "untagged" => {
-                conditions.push("id IN (SELECT asset FROM positions WHERE ordering='untagged')")
-            }
-            "recent" => conditions.push("added>=unixepoch('now','-30 days')"),
-            "all" | "trash" => (),
-            s if s.starts_with("asset:")=>{args.push(s[6..].parse::<i64>()?.to_string()); conditions.push("id=?");},
-            s if s.starts_with("folder:") || s.starts_with("tag:") => {
-                let (kind, id) = s.split_once(':').unwrap();
-                args.push(id.parse::<i64>()?.to_string());
-                conditions.push(if kind == "tag" {
-                    "id IN (SELECT asset FROM asset_tags WHERE tag=?)"
-                } else {
-                    "folder=?"
-                });
-            }
-            _ => bail!("Unknown section"),
-        }
-        if !q.format.is_empty() {
-            conditions.push("format=?");
-            args.push(q.format.clone());
-        }
+        let mut conditions = scope_conditions(q, &mut args)?;
         if q.ranked() {
             view.ids = crate::discovery::quick_ranks(&self.db, q)?;
             return Ok(view);
@@ -774,4 +733,59 @@ fn bounded_query_history() {
         assert!(cache.views.iter().map(|v| v.ids.capacity()).sum::<usize>() <= Recent::IDS);
     }
     assert_eq!(cache.views.len(), 3);
+}
+
+pub(crate) fn scope_conditions<'a>(q: &Query, args: &mut Vec<String>) -> Result<Vec<&'a str>> {
+    let mut conditions = vec![if q.scope == "trash" {
+        "trashed=1"
+    } else {
+        "trashed=0"
+    }];
+    match q.scope.as_str() {
+        "fonts" => conditions.push("format IN ('TTF','OTF','WOFF','WOFF2')"),
+        "unorganized" => conditions.push(
+            "folder IS NULL AND NOT EXISTS(SELECT 1 FROM asset_collections WHERE asset=assets.id)",
+        ),
+        "unrated" => conditions.push("id NOT IN (SELECT asset FROM ratings)"),
+        "viewed" => conditions.push("id IN (SELECT asset FROM viewed)"),
+        s if s.starts_with("collection:")
+            || s.starts_with("label:")
+            || s.starts_with("rating:")
+            || s.starts_with("nested:") =>
+        {
+            let (kind, id) = s.split_once(':').unwrap();
+            args.push(id.parse::<i64>()?.to_string());
+            conditions.push(match kind{
+                    "collection"=>"id IN (SELECT asset FROM asset_collections WHERE collection=?)",
+                    "label"=>"id IN (SELECT asset FROM asset_labels WHERE label=?)",
+                    "rating"=>"id IN (SELECT asset FROM ratings WHERE stars=?)",
+                    _=>"folder IN (WITH RECURSIVE tree(id) AS (SELECT id FROM folders WHERE id=? UNION SELECT f.id FROM folders f JOIN tree ON f.parent=tree.id) SELECT id FROM tree)"
+                })
+        }
+        "favorites" => conditions.push("id IN (SELECT asset FROM favorites)"),
+        "untagged" => {
+            conditions.push("id IN (SELECT asset FROM positions WHERE ordering='untagged')")
+        }
+        "recent" => conditions.push("added>=unixepoch('now','-30 days')"),
+        "all" | "trash" => (),
+        s if s.starts_with("asset:") => {
+            args.push(s[6..].parse::<i64>()?.to_string());
+            conditions.push("id=?");
+        }
+        s if s.starts_with("folder:") || s.starts_with("tag:") => {
+            let (kind, id) = s.split_once(':').unwrap();
+            args.push(id.parse::<i64>()?.to_string());
+            conditions.push(if kind == "tag" {
+                "id IN (SELECT asset FROM asset_tags WHERE tag=?)"
+            } else {
+                "folder=?"
+            });
+        }
+        _ => bail!("Unknown section"),
+    }
+    if !q.format.is_empty() {
+        conditions.push("format=?");
+        args.push(q.format.clone());
+    }
+    Ok(conditions)
 }

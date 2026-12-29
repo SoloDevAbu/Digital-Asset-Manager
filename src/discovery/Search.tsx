@@ -60,7 +60,11 @@ export function SearchBox({
   } = useFinder();
   const [text, type] = useState(options.text);
   const [composing, compose] = useState(false);
+  // A debounced navigation may commit after a newer keystroke. Consume its
+  // acknowledgement once. History and external filter changes still sync.
+  const submitted = useRef(new WeakSet<typeof options>());
   useLayoutEffect(() => {
+    if (submitted.current.delete(options)) return;
     type((old) => (old.trim() === options.text ? old : options.text));
   }, [options, lib?.session]);
   useLayoutEffect(() => {
@@ -68,7 +72,8 @@ export function SearchBox({
     const timer = setTimeout(
       () => {
         tracePage("debounced");
-        execute(text);
+        const query = execute(text);
+        if (query) submitted.current.add(query);
       },
       text ? prefs.delay : 0,
     );

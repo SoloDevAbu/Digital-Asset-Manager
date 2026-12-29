@@ -181,7 +181,7 @@ fn transactional_upgrade() -> Result<()> {
     assert_eq!(
         lib.db
             .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?,
-        11
+        12
     );
     Ok(())
 }

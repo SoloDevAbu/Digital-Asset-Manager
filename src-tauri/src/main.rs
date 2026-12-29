@@ -2,6 +2,7 @@
     not(any(debug_assertions, feature = "native-smoke", feature = "bench-ui")),
     windows_subsystem = "windows"
 )]
+mod ai;
 mod boards;
 mod catalog;
 mod color;
@@ -41,6 +42,7 @@ use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
 struct State {
+    ai: ai::Manager,
     integrations: integrations::Manager,
     editor: edit::Editor,
     review: Mutex<review::Results>,
@@ -178,6 +180,7 @@ async fn library_action(
             }
         }
         state.session.store(session, SeqCst);
+        state.ai.reset();
         state.viewer.clear();
         state.inspector.clear();
         state.font_scan.store(0, SeqCst);
@@ -192,6 +195,20 @@ async fn library_action(
         Ok(info)
     })
     .await?;
+    // Bench WebViews are incognito. Seed the saved opt-in before returning
+    // the generated fixture to React so startup follows the real lazy path.
+    #[cfg(feature = "bench-ui")]
+    if let Some(info) = &result {
+        if std::env::var("DAM_AI_START").as_deref() == Ok("1") {
+            let key =
+                serde_json::to_string(&format!("dam.local-ai.1/{}/{}", info.path, info.created))
+                    .map_err(|e| e.to_string())?;
+            app.get_webview_window("main")
+                .ok_or("Missing benchmark window")?
+                .eval(format!(r#"localStorage.setItem({key}, JSON.stringify({{enabled:true,vision:true,ocr:true}}))"#))
+                .map_err(|e| e.to_string())?;
+        }
+    }
     if result.is_some() || state.active.lock().unwrap().is_none() {
         integrations::activate(&state, app, state.session.load(SeqCst));
     }
@@ -417,6 +434,15 @@ fn metadata_pending(state: tauri::State<'_, Shared>, session: u64, dirty: bool) 
     }
 }
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--dam-encoder")
+    {
+        if ai::worker::serve().is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
     let builder = tauri::Builder::default()
         .manage(Arc::new(State::default()))
         .register_asynchronous_uri_scheme_protocol("dam", |ctx, req, responder| {
@@ -533,6 +559,8 @@ fn main() {
     };
     builder
         .invoke_handler(tauri::generate_handler![
+            ai::local_ai,
+            ai::ai_bytes,
             color_jobs::palette_info,
             color_jobs::color_index,
             color_jobs::save_palette,
