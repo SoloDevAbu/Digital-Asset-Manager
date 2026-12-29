@@ -214,6 +214,14 @@
         throw Error(
           "Search timed out " +
             value +
+            (window.__searchBench
+              ? " input=" +
+                toolbar()?.value +
+                " grid=" +
+                find(".grid-scroll")?.dataset.search +
+                " stages=" +
+                Object.keys(marks).join(",")
+              : "") +
             " " +
             document.body.innerText.slice(-600),
         );
