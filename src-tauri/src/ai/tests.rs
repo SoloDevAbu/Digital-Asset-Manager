@@ -99,6 +99,28 @@ fn offline_isolated_derived_data() -> Result<()> {
     Ok(())
 }
 #[test]
+fn original_only_documents_are_searchable_but_never_embedded() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut lib = library::create(tmp.path(), "Reading")?;
+    seed(&lib.db, 2)?;
+    lib.db.execute_batch("UPDATE managed SET ext='pdf',mime='application/pdf',status='original only' WHERE asset=1; UPDATE managed SET status='original only' WHERE asset=2")?;
+    let items = index::pending(&lib.db, 0, 0, true, true)?;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["pdf"], true);
+    assert_eq!(items[0]["vision"], false);
+    assert_eq!(index::counts(&lib.db)?["total"], 1);
+    assert!(index::check(&lib.db, 1, "hash1", false).is_err());
+    index::save_ocr(&mut lib.db, 1, "hash1", Some("Invoice"), None)?;
+    assert_eq!(lib.page(query("ocr:Invoice"), 0, 10)?.total, 1);
+    assert!(index::pending(&lib.db, 0, 0, true, true)?.is_empty());
+    lib.db
+        .execute("UPDATE managed SET digest='updated' WHERE asset=1", [])?;
+    assert_eq!(lib.page(query("ocr:Invoice"), 0, 10)?.total, 0);
+    assert_eq!(index::pending(&lib.db, 0, 0, false, true)?.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn migration_rollback() -> Result<()> {
     let db = Connection::open_in_memory()?;
     db.execute_batch("PRAGMA user_version=11; CREATE TABLE ai_suggestions(bad);")?;

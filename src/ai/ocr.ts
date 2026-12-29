@@ -29,7 +29,9 @@ export class Reader {
     const client = this.client;
     await client.loadImage(pixels);
     try {
-      const lines = await client.getTextBoxes("line");
+      const lines = (await client.getTextBoxes("line")).filter((line) =>
+        line.text.trim(),
+      );
       return {
         text: lines.map((l) => l.text.trim()).join("\n"),
         confidence: lines.map((l) => 100 * l.confidence),
@@ -39,7 +41,9 @@ export class Reader {
     }
   }
   async read(data: ArrayBuffer, pdf = false) {
-    const signal = this.signal;
+    // Abort the document worker on timeout as well as library changes.
+    const pageJob = new AbortController();
+    const signal = pageJob.signal;
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
     const pixels = () =>
@@ -64,7 +68,12 @@ export class Reader {
       const url = (
         await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url")
       ).default;
-      const worker = new Worker(url, { type: "module" });
+      const source = await (await fetch(url, { signal })).blob();
+      signal.throwIfAborted();
+      const address = URL.createObjectURL(
+        new Blob([source], { type: "text/javascript" }),
+      );
+      const worker = new Worker(address, { type: "module" });
       const bridge = PDFWorker.create({ port: worker });
       const root = new URL("/pdf/", location.href).href;
       const task = getDocument({
@@ -80,9 +89,10 @@ export class Reader {
         iccUrl: root + "iccs/",
       });
       const stop = () => {
-        void task.destroy();
+        void task.destroy().catch(() => {});
         bridge.destroy();
         worker.terminate();
+        URL.revokeObjectURL(address);
       };
       signal.addEventListener("abort", stop, { once: true });
       try {
@@ -127,12 +137,12 @@ export class Reader {
     let timeout: number | undefined;
     let cancel: () => void = () => {};
     try {
-      signal.throwIfAborted();
+      this.signal.throwIfAborted();
       const result = await Promise.race([
         run(),
         new Promise<never>((_, reject) => {
           cancel = () => reject(Error("OCR stopped"));
-          signal.addEventListener("abort", cancel, { once: true });
+          this.signal.addEventListener("abort", cancel, { once: true });
           timeout = window.setTimeout(cancel, pdf ? 300000 : 30000);
         }),
       ]);
@@ -151,7 +161,8 @@ export class Reader {
       throw e;
     } finally {
       clearTimeout(timeout);
-      signal.removeEventListener("abort", cancel);
+      this.signal.removeEventListener("abort", cancel);
+      pageJob.abort();
       canvas.width = canvas.height = 0;
     }
   }

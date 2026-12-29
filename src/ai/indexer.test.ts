@@ -72,3 +72,46 @@ it("does not apply stale automatic suggestions after cancellation", async () => 
   expect(tag).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it.each(["playback", "scrolling"])(
+  "yields to %s and releases its listener",
+  async (activity) => {
+    const media = document.createElement("video");
+    document.body.append(media);
+    let playing = activity === "playback";
+    Object.defineProperty(media, "paused", { get: () => !playing });
+    const remove = vi.spyOn(window, "removeEventListener");
+    const embedded: number[] = [];
+    vi.mocked(invoke).mockImplementation(async (_, args: any) => {
+      if (args.action === "next") return args.data.after ? [] : [item(1)];
+      embedded.push(args.data.id);
+      return [];
+    });
+    const runner = new Indexer(
+      8,
+      1,
+      { ...settings(a), vision: true },
+      async () => true,
+      () => {},
+    );
+    try {
+      runner.wake();
+      if (playing) {
+        await vi.advanceTimersByTimeAsync(1400);
+        playing = false;
+      } else {
+        window.dispatchEvent(new Event("scroll"));
+        await vi.advanceTimersByTimeAsync(120);
+      }
+      expect(embedded).toEqual([]);
+      await vi.runAllTimersAsync();
+      expect(embedded).toEqual([1]);
+      expect(remove).toHaveBeenCalledWith("scroll", expect.any(Function), true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      runner.stop();
+      media.remove();
+      remove.mockRestore();
+    }
+  },
+);

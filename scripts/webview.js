@@ -1179,6 +1179,11 @@
     await wait('.tile[data-managed="true"]');
     await ready();
     const status = await invoke("status");
+    const info = await window.__TAURI_INTERNALS__.invoke("storage_info", {
+      session: 1,
+    });
+    if (info.formats.includes("PDF") && status.total <= status.images)
+      throw Error("PDF missing from OCR worklist");
     if (!status.images || status.vision || status.ocr)
       throw Error("Expected unindexed imported images");
     find('[aria-label="Semantic search"]').click();

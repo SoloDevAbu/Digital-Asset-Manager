@@ -7,9 +7,11 @@ use serde_json::{json, Value};
 pub const VISION: i64 = 1;
 pub const OCR: i64 = 1;
 
+// Import marks PDFs "original only" because they do not have raster
+// thumbnails. They are valid OCR inputs, never vision inputs.
 const ELIGIBLE: &str = " FROM managed m JOIN assets a ON a.id=m.asset
  LEFT JOIN ai_vectors v ON v.asset=m.asset LEFT JOIN ai_ocr o ON o.asset=m.asset
- WHERE a.trashed=0 AND m.status='ready' AND (m.mime LIKE 'image/%' OR m.mime='application/pdf')";
+ WHERE a.trashed=0 AND ((m.status='ready' AND m.mime LIKE 'image/%') OR (m.mime='application/pdf' AND m.status IN ('ready','original only')))";
 
 pub fn pending(
     db: &Connection,
@@ -31,7 +33,7 @@ pub fn counts(db: &Connection) -> Result<Value> {
     Ok(db.query_row(&format!("SELECT count(*),count(*) FILTER(WHERE m.mime LIKE 'image/%'),count(*) FILTER(WHERE v.version=?1),count(*) FILTER(WHERE o.version=?2),count(*) FILTER(WHERE v.version=-?1),count(*) FILTER(WHERE o.version=-?2),total(o.bytes)+total(length(v.embedding)) {ELIGIBLE}"),params![VISION,OCR],|r|Ok(json!({"total":r.get::<_,i64>(0)?,"images":r.get::<_,i64>(1)?,"vision":r.get::<_,i64>(2)?,"ocr":r.get::<_,i64>(3)?,"errors":[r.get::<_,i64>(4)?,r.get::<_,i64>(5)?],"bytes":r.get::<_,f64>(6)?})))?)
 }
 pub fn check(db: &Connection, id: i64, digest: &str, pdf: bool) -> Result<()> {
-    ensure!(db.query_row("SELECT EXISTS(SELECT 1 FROM managed m JOIN assets a ON a.id=m.asset WHERE m.asset=? AND m.digest=? AND a.trashed=0 AND m.status='ready' AND (m.mime LIKE 'image/%' OR (? AND m.mime='application/pdf')))",params![id,digest,pdf],|r|r.get::<_,bool>(0))?,"Asset changed");
+    ensure!(db.query_row("SELECT EXISTS(SELECT 1 FROM managed m JOIN assets a ON a.id=m.asset WHERE m.asset=? AND m.digest=? AND a.trashed=0 AND ((m.status='ready' AND m.mime LIKE 'image/%') OR (? AND m.mime='application/pdf' AND m.status IN ('ready','original only'))))",params![id,digest,pdf],|r|r.get::<_,bool>(0))?,"Asset changed");
     Ok(())
 }
 pub fn store(

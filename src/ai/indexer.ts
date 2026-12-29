@@ -41,6 +41,25 @@ export class Indexer {
     const { vision, ocr, labels, balanced } = config;
     let rows: Item[] = [];
     let n = 0;
+    // Yield during scrolling without starving a long import. Stop entirely
+    // between assets while a media player owns the foreground.
+    let scrolled = -Infinity;
+    const scroll = () => {
+      scrolled = performance.now();
+    };
+    window.addEventListener("scroll", scroll, { capture: true, passive: true });
+    const yieldToBrowser = async () => {
+      const start = performance.now();
+      while (!signal.aborted) {
+        const now = performance.now();
+        const playing = [
+          ...document.querySelectorAll<HTMLMediaElement>("video,audio"),
+        ].some((e) => !e.paused && !e.ended);
+        if (!playing && (now - scrolled > 180 || now - start > 1000)) return;
+        await new Promise((r) => setTimeout(r, playing ? 750 : 180));
+      }
+      signal.throwIfAborted();
+    };
     try {
       this.update("Checking index…");
       while (!signal.aborted) {
@@ -75,6 +94,7 @@ export class Indexer {
         else this.after = item.id;
         const data = { id: item.id, digest: item.digest, epoch };
         signal.throwIfAborted();
+        if (!selected) await yieldToBrowser();
         if (item.vision) {
           const scores = await request<[string, number][]>(session, "embed", {
             ...data,
@@ -95,6 +115,7 @@ export class Indexer {
           }
         }
         if (item.ocr) {
+          if (!selected && item.vision) await yieldToBrowser();
           const bytes = (payload: object) =>
             invoke<ArrayBuffer>("ai_bytes", { session, data: payload });
           const { Reader } = await import("./ocr");
@@ -116,18 +137,12 @@ export class Indexer {
         }
         this.update("Indexed " + ++n + " this run", item.id);
         await new Promise((r) => setTimeout(r, balanced ? 25 : 250));
-        while (
-          !signal.aborted &&
-          [...document.querySelectorAll("video,audio")].some(
-            (e) => !(e as HTMLMediaElement).paused,
-          )
-        )
-          await new Promise((r) => setTimeout(r, 750));
       }
       if (!signal.aborted) this.update("Index up to date");
     } catch (e) {
       if (!signal.aborted) this.update("Stopped · " + String(e));
     } finally {
+      window.removeEventListener("scroll", scroll, true);
       this.busy = false;
       this.reader?.dispose();
       this.reader = undefined;

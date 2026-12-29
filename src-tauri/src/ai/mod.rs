@@ -125,6 +125,8 @@ fn dispatch(
                         "Free at least 64 MiB for indexing"
                     );
                     a.enabled.store(true, SeqCst);
+                    #[cfg(feature = "bench-ui")]
+                    println!("AI activation complete");
                 }
                 Ok(json!(a.epoch.load(SeqCst)))
             });

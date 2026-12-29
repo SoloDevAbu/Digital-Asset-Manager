@@ -55,3 +55,11 @@ Use fresh generated libraries and isolated application data. Keep test packages 
     cargo test --release --locked --manifest-path src-tauri/Cargo.toml --bin digital-asset-manager ai::clip::real_clip -- --nocapture
     pnpm exec playwright test tests/ai.spec.ts
     DAM_PREVIEW_CHECK=ai-soak DAM_TEST_SOURCE="$DAM_AI_FIXTURE/fixtures" python scripts/measure.py /path/to/fresh/library
+
+### Release controls
+
+With an isolated application data directory, run `DAM_AI_START=1 python scripts/measure.py /path/to/fresh/library` on a **bench-ui** binary. This seeds both package choices in its incognito WebView before the generated library reaches React. Verify “AI activation complete” in the log. Compare with a separate fresh copy without that variable. Repeat the [large media workload](preview.md) with the same switch and both verified packages present. Check committed OCR and vector counts to distinguish activation from actual work. No production build reads this switch. Keep copies and caches independent between runs.
+
+Profile the CPU child with `python scripts/ai-profile.py /path/to/release/digital-asset-manager` and DAM_AI_FIXTURE set as above. The script requires Pillow and psutil. It times the first prompt including model verification, six warm labels and 18 requests with predecoded pixels. It measures child RSS and, where available, PSS, checks six-way classification and verifies exit after closing the pipe. Use the Rust fixture test for the production image preparation and compact vector retrieval path.
+
+In the initial Linux release test, six of six photos and six of six descriptions were retrieved at rank one. Three clean English text samples had zero errors in 28 characters. The synthetic index added 5,865,472 / 58,658,816 / 293,306,368 bytes at 10K / 100K / 500K vectors on the generated fixture. Five exact top-80 searches at each size had medians of 50 / 331 / 1,611 ms on the shared Cloud runner. These figures exclude text encoding and UI work. Broad visual relevance, hard negative examples and noisy or handwritten text need separate evaluation. The 500K result is a latency limitation of exact ranking.

@@ -152,3 +152,44 @@ test("real English recognition from the installed worker", async ({ page }) => {
     Date.now() - t,
   );
 });
+
+test("offline PDF text takes precedence over raster inference", async ({
+  page,
+}) => {
+  await page.route(/\/assets\/pdf\.worker[\w.-]+\.(js|mjs)$/, (route) =>
+    route.fulfill({ path: "dist" + new URL(route.request().url()).pathname }),
+  );
+  await page.route(/\/pdf\/[\w./-]+$/, (route) =>
+    route.fulfill({ path: "dist" + new URL(route.request().url()).pathname }),
+  );
+  await page.evaluate(
+    (data) => {
+      const api = (window as any).__TAURI_INTERNALS__;
+      const previous = api.invoke;
+      api.invoke = async (cmd: string, args: any) => {
+        if (cmd === "ai_bytes") {
+          if (!args.data.id) throw Error("Unexpected model load");
+          return Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer;
+        }
+        if (cmd === "local_ai" && args.action === "next")
+          return args.data.after
+            ? []
+            : [{ id: 1, digest: "test", pdf: true, ocr: true }];
+        if (cmd === "local_ai" && args.action === "recognized")
+          (window as any).documentResult = args.data;
+        return previous(cmd, args);
+      };
+    },
+    readFileSync("tests/samples/Notes.pdf", "base64"),
+  );
+  await page.getByText("Use in library").last().click();
+  await page.getByText("Enable AI", { exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).documentResult), {
+      timeout: 15000,
+    })
+    .toMatchObject({
+      text: expect.stringContaining("Motion studies"),
+      confidence: null,
+    });
+});
