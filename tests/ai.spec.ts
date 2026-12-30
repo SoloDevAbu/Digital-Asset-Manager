@@ -193,3 +193,18 @@ test("offline PDF text takes precedence over raster inference", async ({
       confidence: null,
     });
 });
+
+test("offers an explicit upgrade and preserves the FP32 choice on cancel", async ({
+  page,
+}) => {
+  const convert = page.getByRole("button", { name: "Convert to Compact" });
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("reindex");
+    await dialog.dismiss();
+  });
+  await convert.click();
+  await expect(convert).toBeEnabled();
+  await page.getByText("Use in library").first().click();
+  await page.getByRole("button", { name: "Enable AI" }).click();
+  await expect(convert).toBeDisabled();
+});

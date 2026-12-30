@@ -5,7 +5,7 @@ use anyhow::{ensure, Context, Result};
 use std::{
     io::{Read, Write},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -35,35 +35,48 @@ pub fn serve() -> Result<()> {
 }
 
 struct Process {
-    child: Child,
+    child: Arc<Mutex<Child>>,
+    input: ChildStdin,
+    output: ChildStdout,
+    _lifetime: std::sync::mpsc::Sender<()>,
+    query: Option<(Vec<u8>, Vec<f32>)>,
     used: Instant,
     labels: Vec<(String, Vec<f32>)>,
 }
 impl Drop for Process {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let mut child = self.child.lock().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 impl Process {
     fn request(&mut self, data: &[u8]) -> Result<Vec<f32>> {
-        let w = self.child.stdin.as_mut().unwrap();
+        let text = data.len() <= 2048;
+        if let Some((_, cached)) = self.query.as_ref().filter(|(key, _)| key == data) {
+            self.used = Instant::now();
+            return Ok(cached.clone());
+        }
+        let w = &mut self.input;
         w.write_all(&(data.len() as u32).to_le_bytes())?;
         w.write_all(data)?;
         w.flush()?;
         let mut out = vec![0f32; 512];
-        self.child
-            .stdout
-            .as_mut()
-            .unwrap()
+        self.output
             .read_exact(bytemuck::cast_slice_mut(&mut out))
             .context("Could not run encoder. Check memory or reinstall the model.")?;
         self.used = Instant::now();
+        if text {
+            self.query = Some((data.to_vec(), out.clone()));
+        }
         Ok(out)
     }
 }
 #[derive(Default)]
-pub struct Pool(Arc<Mutex<Option<Process>>>);
+pub struct Pool {
+    slot: Arc<Mutex<Option<Process>>>,
+    interrupt: Mutex<std::sync::Weak<Mutex<Child>>>,
+}
 pub type Scores = Vec<(String, f32)>;
 pub fn compact(v: &[f32]) -> Vec<u8> {
     let peak = v.iter().map(|x| x.abs()).fold(0., f32::max);
@@ -73,7 +86,13 @@ pub fn compact(v: &[f32]) -> Vec<u8> {
 }
 impl Pool {
     pub fn release(&self) {
-        self.0.lock().unwrap().take();
+        // Invalidate the epoch before calling. Do not wait behind a cold
+        // model load or blocked pipe while holding the catalog lock.
+        let target = self.interrupt.lock().unwrap().upgrade();
+        if let Some(child) = target {
+            let _ = child.lock().unwrap().kill();
+        }
+        self.slot.lock().unwrap().take();
     }
     pub fn infer(
         &self,
@@ -83,7 +102,7 @@ impl Pool {
         labels: &[String],
         valid: impl Fn() -> bool,
     ) -> Result<(Vec<u8>, Scores)> {
-        let mut guard = self.0.lock().unwrap();
+        let mut guard = self.slot.lock().unwrap();
         ensure!(valid(), "Cancelled");
         if guard.is_none() {
             let threads = if balanced { "2" } else { "1" };
@@ -93,7 +112,9 @@ impl Pool {
                 use std::os::windows::process::CommandExt;
                 cmd.creation_flags(0x08000000);
             }
-            let child = cmd
+            let mut target = self.interrupt.lock().unwrap();
+            ensure!(valid(), "Cancelled");
+            let mut child = cmd
                 .arg("--dam-encoder")
                 .env("DAM_ENCODER_ROOT", root)
                 .env("RAYON_NUM_THREADS", threads)
@@ -102,19 +123,39 @@ impl Pool {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()?;
+            let input = child.stdin.take().unwrap();
+            let output = child.stdout.take().unwrap();
+            let child = Arc::new(Mutex::new(child));
+            *target = Arc::downgrade(&child);
+            let (_lifetime, closed) = std::sync::mpsc::channel();
             *guard = Some(Process {
+                input,
+                output,
+                query: None,
+                _lifetime,
                 child,
                 used: Instant::now(),
                 labels: vec![],
             });
-            let weak = Arc::downgrade(&self.0);
+            let weak = Arc::downgrade(&self.slot);
             std::thread::spawn(move || {
                 let idle = Duration::from_secs(30);
                 let mut delay = idle;
                 loop {
-                    std::thread::sleep(delay);
+                    if !matches!(
+                        closed.recv_timeout(delay),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    ) {
+                        break;
+                    }
                     let Some(pool) = weak.upgrade() else { break };
                     let mut slot = pool.lock().unwrap();
+                    if closed
+                        .try_recv()
+                        .is_err_and(|e| e == std::sync::mpsc::TryRecvError::Disconnected)
+                    {
+                        break;
+                    }
                     let Some(p) = slot.as_ref() else { break };
                     delay = idle.saturating_sub(p.used.elapsed());
                     if delay.is_zero() {

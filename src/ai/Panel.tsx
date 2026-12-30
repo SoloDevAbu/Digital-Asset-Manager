@@ -10,14 +10,16 @@ export default function Panel({ id, image }: { id: number; image: boolean }) {
   const [busy, working] = useState(false);
   useEffect(() => {
     let live = true;
+    let generation = 0;
     const read = (e?: Event) => {
       if (e && (e as CustomEvent).detail && (e as CustomEvent).detail !== id)
         return;
+      const current = ++generation;
       change(enabled(lib));
       working(false);
       void request<Details>(lib.session, "details", { id })
         .then((d) => {
-          if (live) set(d);
+          if (live && current === generation) set(d);
         })
         .catch((e) => fail(String(e)));
     };

@@ -124,7 +124,7 @@ pub fn from_preview(
     })
 }
 
-fn decode_preview(data: &[u8]) -> Result<image::DynamicImage> {
+pub(crate) fn decode_preview(data: &[u8]) -> Result<image::DynamicImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(512);

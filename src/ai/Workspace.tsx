@@ -34,7 +34,7 @@ const models = [
     version: "LAION-400M e32 · MIT",
     bytes: 606516762,
     usage:
-      "Search by meaning, match images and suggest tags. Allow 1 GB of free RAM.",
+      "Search by meaning, match images and suggest tags. Allow 512 MB free for Compact or 1 GB for FP32.",
   },
   {
     kind: "ocr",
@@ -58,7 +58,12 @@ export default function Workspace({
   const { lib, edit } = useOrg();
   const { session } = lib;
   const [config, setConfig] = useState(() => settings(lib));
-  const [installed, setInstalled] = useState({ vision: false, ocr: false });
+  const [installed, setInstalled] = useState({
+    vision: false,
+    ocr: false,
+    compact: false,
+  });
+  const [compact, choose] = useState(true);
   const [tab, setTab] = useState("Settings");
   const [status, setStatus] = useState("");
   const [issue, error] = useState("");
@@ -67,8 +72,9 @@ export default function Workspace({
   const [done, progress] = useState(0);
   const [epoch, start] = useState(0);
   const runner = useRef<Indexer | undefined>(undefined);
-  const current = useRef({ edit, refresh });
-  current.current = { edit, refresh };
+  const current = useRef({ edit, refresh, view });
+  current.current = { edit, refresh, view };
+  const last = useRef(lib.counts);
   const fail = (e: unknown) => error(String(e));
   function save(c: Config) {
     localStorage.setItem(key(lib), JSON.stringify(c));
@@ -103,6 +109,7 @@ export default function Workspace({
     if (!config.enabled) return;
     let live = true;
     setStatus("Opening index…");
+    let changed = false;
     const begin = async () => {
       const n = await request<number>(session, "activate", config);
       if (!live) return;
@@ -120,9 +127,11 @@ export default function Workspace({
           if (!live) return;
           setStatus(s);
           window.dispatchEvent(new CustomEvent("ai-index", { detail: id }));
-          if (!id && s !== "Checking index…") {
+          if (id) changed = true;
+          if (changed && !id && s !== "Checking index…") {
+            changed = false;
             current.current.refresh();
-            counts();
+            if (current.current.view) counts();
           }
         },
       );
@@ -145,7 +154,12 @@ export default function Workspace({
     };
   }, [config]);
   useEffect(() => {
-    runner.current?.wake();
+    const previous = last.current;
+    last.current = lib.counts;
+    runner.current?.wake(
+      0,
+      lib.counts.trash !== previous.trash || lib.counts.all < previous.all,
+    );
   }, [lib.counts.all, lib.counts.trash]);
   useEffect(() => {
     if (
@@ -158,17 +172,27 @@ export default function Workspace({
   async function change(action: string, kind: Kind) {
     error("");
     const install = ["download", "local"].includes(action);
-    if (install) {
+    const converting = action === "optimize";
+    if (
+      converting &&
+      !confirm(
+        "Convert the shared model to Compact and remove FP32? Each enabled library will reindex images on its next activation. Existing tags stay. Reinstall the full package to switch back.",
+      )
+    )
+      return;
+    if (install || converting) {
       progress(0);
       setTransfer(kind);
     }
     try {
-      await request(session, action, { kind });
+      await request(session, action, { kind, compact });
+      if (install || converting || action === "remove") counts();
+      if (converting) window.dispatchEvent(new Event("ai-settings"));
       if (install || action === "remove") save({ ...config, [kind]: install });
     } catch (e) {
       if (!String(e).includes("Transfer stopped")) fail(e);
     } finally {
-      if (install) setTransfer(undefined);
+      if (install || converting) setTransfer(undefined);
       packages();
     }
   }
@@ -250,12 +274,24 @@ export default function Workspace({
                     <small>{version}</small>
                     <p>{usage}</p>
                     <strong>
-                      {size(bytes)}{" "}
-                      {installed[kind] ? "installed" : "download & installed"}
+                      {installed[kind]
+                        ? kind === "vision" && installed.compact
+                          ? "Compact · 172.1 MB installed"
+                          : size(bytes) + " installed"
+                        : kind === "vision" && compact
+                          ? "606.5 MB download · 172.1 MB installed"
+                          : size(bytes) + " download & installed"}
                     </strong>
                     {transfer === kind ? (
                       <>
-                        <progress max={bytes} value={done} />
+                        {kind === "vision" &&
+                          (installed.vision || (done === bytes && compact)) && (
+                            <small>Converting locally…</small>
+                          )}
+                        <progress
+                          max={bytes}
+                          value={installed[kind] ? undefined : done}
+                        />
                         <div>
                           <button onClick={() => void change("pause", kind)}>
                             Pause
@@ -278,6 +314,14 @@ export default function Workspace({
                           />
                           Use in library
                         </label>
+                        {kind === "vision" && !installed.compact && (
+                          <button
+                            disabled={config.enabled || !!transfer}
+                            onClick={() => void change("optimize", kind)}
+                          >
+                            Convert to Compact
+                          </button>
+                        )}
                         <button
                           disabled={config.enabled || !!transfer}
                           onClick={() => void change("remove", kind)}
@@ -287,16 +331,40 @@ export default function Workspace({
                       </div>
                     ) : (
                       <>
+                        {kind === "vision" && (
+                          <>
+                            <label>
+                              Storage
+                              <select
+                                aria-label="Vision model storage"
+                                value={compact ? "compact" : "full"}
+                                disabled={config.enabled || !!transfer}
+                                onChange={(e) =>
+                                  choose(e.target.value === "compact")
+                                }
+                              >
+                                <option value="compact">Compact · INT8</option>
+                                <option value="full">Original · FP32</option>
+                              </select>
+                            </label>
+                            {compact && (
+                              <small>
+                                Download converts locally. Allow 800 MB free, or
+                                select an unpacked compact folder.
+                              </small>
+                            )}
+                          </>
+                        )}
                         <div>
                           <button
-                            disabled={!!transfer}
+                            disabled={config.enabled || !!transfer}
                             onClick={() => void change("download", kind)}
                           >
                             <Download size={14} />
                             Download / resume
                           </button>
                           <button
-                            disabled={!!transfer}
+                            disabled={config.enabled || !!transfer}
                             onClick={() => void change("local", kind)}
                           >
                             Local folder

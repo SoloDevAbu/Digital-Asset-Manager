@@ -10,20 +10,40 @@ use std::{
     path::Path,
 };
 
+mod compact;
+pub use compact::pack;
+
+fn layout() -> Result<Vec<(String, u64, Vec<usize>)>> {
+    Ok(serde_json::from_str(include_str!("layout.json"))?)
+}
+
+enum Model {
+    Legacy(Box<ClipModel>),
+    Compact(compact::Model),
+}
+
 pub struct Encoder {
-    model: ClipModel,
+    model: Model,
     tokenizer: Tokenizer,
 }
 impl Encoder {
     pub fn load(root: &Path) -> Result<Self> {
-        let mut f = super::packages::verified(root, 0)?;
         let vocab = super::packages::verified(root, 1)?;
         let tokenizer =
             Tokenizer::with_vocabulary(BufReader::new(flate2::read::GzDecoder::new(vocab)), 49408)?;
+        // A present but invalid compact model must fail verification. Silently
+        // falling back would give the embedding the wrong index version.
+        let model = if root.join("model.int8").is_file() {
+            Model::Compact(compact::Model::load(super::packages::verified(root, 3)?)?)
+        } else {
+            Model::Legacy(Box::new(Self::legacy(root)?))
+        };
+        Ok(Self { model, tokenizer })
+    }
+    fn legacy(root: &Path) -> Result<ClipModel> {
+        let mut f = super::packages::verified(root, 0)?;
         let mut values = HashMap::new();
-        let layout: Vec<(String, u64, Vec<usize>)> =
-            serde_json::from_str(include_str!("layout.json"))?;
-        for (key, offset, shape) in layout {
+        for (key, offset, shape) in layout()? {
             let mut v = vec![0f32; shape.iter().product()];
             f.seek(SeekFrom::Start(offset))?;
             f.read_exact(bytemuck::cast_slice_mut(&mut v))?;
@@ -36,10 +56,7 @@ impl Encoder {
             values.insert(key, t);
         }
         let vars = candle_nn::VarBuilder::from_tensors(values, DType::F32, &Device::Cpu);
-        Ok(Self {
-            model: ClipModel::new(vars, &ClipConfig::vit_base_patch32())?,
-            tokenizer,
-        })
+        Ok(ClipModel::new(vars, &ClipConfig::vit_base_patch32())?)
     }
     pub fn text(&self, s: &str) -> Result<Vec<f32>> {
         let mut words = vec![self.tokenizer.start_of_text()];
@@ -47,8 +64,13 @@ impl Encoder {
         words.truncate(76);
         words.push(self.tokenizer.end_of_text());
         let ids: Vec<_> = words.iter().map(|t| u32::from(t.to_u16())).collect();
-        let input = Tensor::from_slice(&ids, (1, ids.len()), &Device::Cpu)?;
-        unit(self.model.get_text_features(&input)?)
+        unit(match &self.model {
+            Model::Legacy(model) => {
+                let input = Tensor::from_slice(&ids, (1, ids.len()), &Device::Cpu)?;
+                model.get_text_features(&input)?
+            }
+            Model::Compact(model) => model.text(&ids)?,
+        })
     }
     pub fn image(&self, pixels: &[u8]) -> Result<Vec<f32>> {
         const AREA: usize = 224 * 224;
@@ -61,7 +83,10 @@ impl Encoder {
             }
         }
         let input = Tensor::from_vec(data, (1, 3, 224, 224), &Device::Cpu)?;
-        unit(self.model.get_image_features(&input)?)
+        unit(match &self.model {
+            Model::Legacy(model) => model.get_image_features(&input)?,
+            Model::Compact(model) => model.image(&input)?,
+        })
     }
 }
 fn unit(t: Tensor) -> Result<Vec<f32>> {
@@ -75,8 +100,10 @@ fn unit(t: Tensor) -> Result<Vec<f32>> {
     Ok(v)
 }
 pub fn pixels(p: &Path) -> Result<Vec<u8>> {
-    let sample = crate::media::render(p, 512)?;
-    let mut img = image::load_from_memory(&sample)?
+    pixels_from_sample(&crate::media::render(p, 512)?)
+}
+pub fn pixels_from_sample(sample: &[u8]) -> Result<Vec<u8>> {
+    let mut img = crate::thumbnails::decode_preview(sample)?
         .resize_to_fill(224, 224, image::imageops::FilterType::CatmullRom)
         .into_rgba8();
     for px in img.pixels_mut() {

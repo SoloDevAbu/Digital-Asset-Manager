@@ -1,6 +1,6 @@
 # Architecture
 
-[Local AI](local-ai.md) adds sparse schema 12 tables for versioned INT8 vectors, suggestion decisions and FTS5 OCR. The optional UI queues 32 references at a time and drives one consumer. Rust owns model validation, session and digest checks, inference subprocesses and SQLite ranking. A lazy WebAssembly worker handles OCR. Tag edits use organization transactions and history.
+[Local AI](local-ai.md) adds sparse schema 12 tables for versioned INT8 vectors, suggestion decisions and FTS5 OCR. The optional UI queues 32 references at a time and drives one consumer. Rust owns model validation, session and digest checks, inference subprocesses and exact bounded top-K ranking in a SQLite read snapshot. The verified Compact and FP32 encoders share preprocessing with separate index versions. Playback defers the single consumer between items and PDF pages. A lazy WebAssembly worker handles OCR. Tag edits use organization transactions and history.
 
 [Moodboards](moodboards.md) adds schema 11 with session-scoped board transactions. The lazy workspace separates the RBush scene, gesture controller, Canvas 2D renderer, preview leases, incremental writer and React panels. Rust owns clipboard/file import and verified native publication. The [Phase 12.1 profile](phase-12-1-performance.md) describes retained camera frames, resource disposal and coordinate-only patches on the same schema.
 

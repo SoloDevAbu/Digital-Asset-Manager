@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::{
     io::Read,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::SeqCst},
         Arc, Mutex,
     },
 };
@@ -27,6 +27,7 @@ pub struct Manager {
     search: Arc<AtomicU64>,
     enabled: AtomicBool,
     processing: Mutex<()>,
+    version: AtomicI64,
 }
 impl Manager {
     pub fn reset(&self) {
@@ -50,6 +51,7 @@ pub struct Input {
     vision: bool,
     ocr: bool,
     balanced: bool,
+    compact: bool,
     labels: Vec<String>,
     text: Option<String>,
     confidence: Option<f64>,
@@ -90,19 +92,25 @@ fn dispatch(
     let d = data;
     let id = d.id;
     let kind = d.kind.as_str();
+    let version = || {
+        if a.enabled.load(SeqCst) {
+            a.version.load(SeqCst)
+        } else {
+            packages::vision_version(&root)
+        }
+    };
     let valid = || a.valid(d.epoch) && s.session.load(SeqCst) == session;
     match action.as_str() {
         "packages" => {
             return Ok(json!({
                 "vision":packages::installed(&root,"vision"),
+                "compact":packages::vision_version(&root)==index::COMPACT,
                 "ocr":packages::installed(&root,"ocr")
             }));
         }
-        "download" | "local" | "remove" => {
-            if action == "remove" {
-                ensure!(!a.enabled.load(SeqCst), "Disable AI before removing models");
-            }
-            a.transfer.change(&app, &root, &action, kind)?;
+        "download" | "local" | "remove" | "optimize" => {
+            a.transfer
+                .change(&app, &root, &action, kind, d.compact, &a.enabled)?;
             return Ok(Value::Null);
         }
         "pause" | "cancel" => {
@@ -113,6 +121,7 @@ fn dispatch(
             return s.with(session, |_| {
                 a.reset();
                 if action == "activate" {
+                    let _gate = a.transfer.idle()?;
                     ensure!(d.vision || d.ocr, "Install and choose a model first");
                     for (on, k) in [(d.vision, "vision"), (d.ocr, "ocr")] {
                         ensure!(
@@ -124,6 +133,7 @@ fn dispatch(
                         fs2::available_space(&library)? > 64 << 20,
                         "Free at least 64 MiB for indexing"
                     );
+                    a.version.store(packages::vision_version(&root), SeqCst);
                     a.enabled.store(true, SeqCst);
                     #[cfg(feature = "bench-ui")]
                     println!("AI activation complete");
@@ -149,15 +159,22 @@ fn dispatch(
             }
             let db = library::writer(&library)?;
             if action == "status" {
-                return index::counts(&db);
+                return index::counts(&db, version());
             }
             ensure!(
                 fs2::available_space(&library)? > 64 << 20,
                 "Low disk space. Index paused."
             );
-            return Ok(json!(index::pending(&db, d.after, id, d.vision, d.ocr)?));
+            return Ok(json!(index::pending(
+                &db,
+                version(),
+                d.after,
+                id,
+                d.vision,
+                d.ocr
+            )?));
         }
-        "details" => return s.with(session, |l| index::details(&l.db, id, &d.label)),
+        "details" => return s.with(session, |l| index::details(&l.db, version(), id, &d.label)),
         "reject" => {
             return s.with(session, |l| {
                 l.db.execute(
@@ -181,11 +198,30 @@ fn dispatch(
                         && !l.contains([',', '\n', '\0'])),
                 "Use up to 32 short category names"
             );
-            let path = s.with(session, |l| {
+            #[cfg(feature = "bench-ui")]
+            let started = std::time::Instant::now();
+            let (path, previous) = s.with(session, |l| {
                 index::check(&l.db, id, &d.digest, false)?;
-                Ok(storage::managed(&library, &l.db, id))
+                Ok((
+                    storage::managed(&library, &l.db, id),
+                    crate::thumbnails::previous(&l.db, -id, 512)?,
+                ))
             })?;
-            let result = match path.and_then(|p| clip::pixels(&p)) {
+            // Reuse only the matching inspector tier, never the 64px color
+            // fingerprint or an unchecked file from the thumbnail directory.
+            let pixels = path.and_then(|p| {
+                let sample = crate::thumbnails::load_file(&library, -id, 512, previous, &p);
+                match sample {
+                    Ok((data, _, false)) => {
+                        clip::pixels_from_sample(&data).or_else(|_| clip::pixels(&p))
+                    }
+                    Ok((data, _, true)) => clip::pixels_from_sample(&data),
+                    Err(err) => Err(err),
+                }
+            });
+            #[cfg(feature = "bench-ui")]
+            let decoded = started.elapsed();
+            let result = match pixels {
                 Ok(p) => {
                     Some(
                         a.pool
@@ -194,9 +230,21 @@ fn dispatch(
                 }
                 Err(_) => None,
             };
+            #[cfg(feature = "bench-ui")]
+            println!(
+                "AI preprocessing_us={} encode_and_labels_us={}",
+                decoded.as_micros(),
+                started.elapsed().saturating_sub(decoded).as_micros()
+            );
             s.with(session, |l| {
                 ensure!(valid(), "Index stopped");
-                Ok(json!(index::store(&mut l.db, id, &d.digest, result)?))
+                Ok(json!(index::store(
+                    &mut l.db,
+                    version(),
+                    id,
+                    &d.digest,
+                    result
+                )?))
             })
         }
         "recognized" => s.with(session, |l| {
@@ -207,14 +255,15 @@ fn dispatch(
         "search" => {
             let ticket = a.search.fetch_add(1, SeqCst) + 1;
             let current = || valid() && a.search.load(SeqCst) == ticket;
-            search::register()?;
             let db = library::writer(&library)?;
             let revision = a.search.clone();
             db.progress_handler(5000, Some(move || revision.load(SeqCst) != ticket));
+            #[cfg(feature = "bench-ui")]
+            let start = std::time::Instant::now();
             let vector = if id > 0 {
                 db.query_row(
                     "SELECT embedding FROM ai_vectors WHERE asset=? AND version=?",
-                    rusqlite::params![id, index::VISION],
+                    rusqlite::params![id, version()],
                     |r| r.get(0),
                 )
                 .context("Index this image first")?
@@ -235,12 +284,30 @@ fn dispatch(
                     .0
             };
             ensure!(current(), "Search cancelled");
-            let hits = search::rank(&db, d.query, id, vector, d.min, d.skip, d.limit, |items| {
-                if let Some(ch) = progress.filter(|_| current()) {
-                    let _ = ch.send(json!(items));
-                }
-            })?;
+            #[cfg(feature = "bench-ui")]
+            let encoded = start.elapsed();
+            let hits = search::rank(
+                &db,
+                version(),
+                d.query,
+                id,
+                vector,
+                d.min,
+                d.skip,
+                d.limit,
+                |items| {
+                    if let Some(ch) = progress.filter(|_| current()) {
+                        let _ = ch.send(json!(items));
+                    }
+                },
+            )?;
             ensure!(current(), "Search cancelled");
+            #[cfg(feature = "bench-ui")]
+            println!(
+                "AI query_encode_us={} rank_us={}",
+                encoded.as_micros(),
+                start.elapsed().saturating_sub(encoded).as_micros()
+            );
             Ok(json!(hits))
         }
         _ => anyhow::bail!("Unknown AI command"),

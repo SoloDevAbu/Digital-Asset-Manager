@@ -1196,8 +1196,12 @@
       throw Error("Expected unindexed imported images");
     find('[aria-label="Semantic search"]').click();
     await wait(".ai-packages input");
-    for (const box of document.querySelectorAll(".ai-packages input"))
-      if (!box.checked) {
+    const vision = window.previewMode !== "ai-ocr";
+    const ocr = window.previewMode !== "ai-vision";
+    for (const [i, box] of [
+      ...document.querySelectorAll(".ai-packages input"),
+    ].entries())
+      if (box.checked !== (i === 0 ? vision : ocr)) {
         box.click();
         await sleep(100);
       }
@@ -1208,7 +1212,8 @@
     await press("Pause");
     const paused = await invoke("status");
     await sleep(500);
-    if ((await invoke("status")).vision !== paused.vision)
+    const check = await invoke("status");
+    if (check.vision !== paused.vision || check.ocr !== paused.ocr)
       throw Error("Index advanced while paused");
     await press("Resume");
     find('.dialog [aria-label="Dismiss"]').click();
@@ -1224,18 +1229,45 @@
       const now = await invoke("status");
       if (now.errors.some(Boolean))
         throw Error("Inference failed " + JSON.stringify(now));
-      if (now.vision === status.images && now.ocr === status.total) break;
+      if (
+        now.vision === (vision ? status.images : 0) &&
+        now.ocr === (ocr ? status.total : 0)
+      )
+        break;
       if (performance.now() - begin > 120000)
         throw Error("Index timed out " + JSON.stringify(now));
     }
     const duration = performance.now() - begin;
     await mark("ai-search");
     find('[aria-label="Semantic search"]').click();
-    enter(await wait('[aria-label="Semantic query"]'), "a cup of coffee");
-    const t = performance.now();
-    await press("Search by meaning");
-    await wait(".ai-results button");
-    const query = performance.now() - t;
+    let query = null;
+    const repeat = [];
+    if (vision) {
+      const input = await wait('[aria-label="Semantic query"]');
+      enter(input, "a cup of coffee");
+      const t = performance.now();
+      await press("Search by meaning");
+      await wait(".ai-results button");
+      query = performance.now() - t;
+      // Keep the Phase 14 sample above. Time fresh submits separately,
+      // without the automation helper's fixed 180 ms delay.
+      for (const prompt of ["a cat", "a cat", "a cup of coffee"]) {
+        enter(input, prompt);
+        await frame();
+        const button = find(".local-ai form .ai-main");
+        const begin = performance.now();
+        button.click();
+        await frame();
+        while (button.disabled) {
+          if (performance.now() - begin > 10000)
+            throw Error("Semantic query did not settle");
+          await frame();
+        }
+        if (!find(".ai-results button")) throw Error("No ranked result");
+        await frame();
+        repeat.push(performance.now() - begin);
+      }
+    }
     await press("Settings");
     await press("Disable AI");
     await mark("ai-recovery");
@@ -1246,6 +1278,7 @@
         images: status.images,
         duration,
         query,
+        repeat,
         p50: frames[Math.floor(frames.length / 2)],
         p95: frames[Math.floor(frames.length * 0.95)],
       }),
@@ -1262,7 +1295,10 @@
       await Promise.all([...document.images].map((img) => img.decode()));
       await mark("initial-images");
     }
-    if (window.__benchmark && window.previewMode === "ai-soak") {
+    if (
+      window.__benchmark &&
+      ["ai-soak", "ai-vision", "ai-ocr"].includes(window.previewMode)
+    ) {
       await localIntelligence();
       return;
     }
