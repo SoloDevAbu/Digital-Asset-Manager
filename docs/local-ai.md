@@ -86,6 +86,6 @@ python scripts/ai-quality.py /path/to/release/digital-asset-manager "$DAM_AI_FIX
 pnpm exec playwright test tests/ai.spec.ts tests/ocr.spec.ts --workers=1
 ```
 
-Repeat the ai-soak command above with `ai-vision` and `ai-ocr` for independent runs. Each run needs a fresh library and both installed packages. The original helper delay is included in the first query. The three additional WebView samples use direct submits and wait through the frame following completion. The second repeats the first prompt. Native microsecond counters separate preprocessing and encoding from retrieval without printing prompts.
+Repeat the ai-soak command above with `ai-vision` and `ai-ocr` for independent runs. Each run needs a fresh library and both installed packages. The original helper delay is included in the first query. The three additional WebView samples use direct submits and wait through the frame following completion. The second repeats the first prompt. Vision-only mode waits 32 seconds after the fourth query, samples the next five seconds and checks another query after idle eviction. Native microsecond counters separate preprocessing and encoding from retrieval without printing prompts.
 
 For one-time CI verification, include `[verify-local-ai]` in the opening body of a same-repository pull request. Each native runner checks a real text and image embedding before and after a verified package upgrade. Temporary weights stay outside the checkout and artifacts. Ordinary pushes, subsequent updates and pull requests without the marker skip the downloads.

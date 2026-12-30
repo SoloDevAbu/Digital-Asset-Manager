@@ -197,6 +197,40 @@ fn upgrade_preserves_ocr_and_decisions_but_refreshes_failures_and_suggestions() 
 }
 
 #[test]
+fn pending_page_uses_managed_order_and_no_temp_sort() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = library::create(tmp.path(), "Page")?;
+    seed(&lib.db, 100)?;
+    for id in [0, 75] {
+        let mut explain = lib
+            .db
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", index::pending_sql(id)))?;
+        let steps = explain
+            .query_map(params![true, true, VISION, index::OCR, id, 0], |r| {
+                r.get::<_, String>(3)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert!(
+            steps[0].contains("SEARCH m USING INTEGER PRIMARY KEY"),
+            "{steps:?}"
+        );
+        assert!(
+            !steps.iter().any(|x| x.contains("TEMP B-TREE")),
+            "{steps:?}"
+        );
+    }
+    let page = index::pending(&lib.db, VISION, 32, 0, true, true)?;
+    assert_eq!(page.len(), 32);
+    assert_eq!(page[0]["id"], 33);
+    assert_eq!(page[31]["id"], 64);
+    assert_eq!(
+        index::pending(&lib.db, VISION, 0, 75, true, true)?[0]["id"],
+        75
+    );
+    Ok(())
+}
+
+#[test]
 fn migration_rollback() -> Result<()> {
     let db = Connection::open_in_memory()?;
     db.execute_batch("PRAGMA user_version=11; CREATE TABLE ai_suggestions(bad);")?;
@@ -438,6 +472,42 @@ fn vector_profile() -> Result<()> {
         }
         tx.commit()?;
         let incremental = build.elapsed();
+        // Cold SQLite connection, warm OS pages. Avoid dropping system
+        // caches. Keep the original five top-80 probes below unchanged.
+        let cold = std::time::Instant::now();
+        let reopened = library::writer(&l.root)?;
+        let direction = synthetic(&mut (bits ^ 0x53ae)).to_vec();
+        let first = search::rank(
+            &reopened,
+            VISION,
+            query(""),
+            0,
+            direction.clone(),
+            0.,
+            false,
+            80,
+            |_| {},
+        )?;
+        let elapsed = cold.elapsed();
+        let warm = std::time::Instant::now();
+        let second = search::rank(
+            &reopened,
+            VISION,
+            query(""),
+            0,
+            direction.clone(),
+            0.,
+            false,
+            80,
+            |_| {},
+        )?;
+        println!(
+            "Reopened n={count} first={elapsed:?} repeated={:?}",
+            warm.elapsed()
+        );
+        assert_eq!(first, second);
+        assert_eq!(first, reference(&reopened, &direction, 0., 80)?);
+        drop(reopened);
         let mut totals = vec![];
         let mut prefix = vec![];
         let mut filtered = vec![];

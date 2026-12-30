@@ -12,9 +12,19 @@ pub const OCR: i64 = 2;
 
 // Import marks PDFs "original only" because they do not have raster
 // thumbnails. They are valid OCR inputs, never vision inputs.
-const ELIGIBLE: &str = " FROM managed m JOIN assets a ON a.id=m.asset
+// Drive the ordered keyset from managed.asset. Starting with assets can
+// scan even an unmanaged catalog and sort all matches for a 32-row page.
+const ELIGIBLE: &str = " FROM managed m CROSS JOIN assets a ON a.id=m.asset
  LEFT JOIN ai_vectors v ON v.asset=m.asset LEFT JOIN ai_ocr o ON o.asset=m.asset
  WHERE a.trashed=0 AND ((m.status='ready' AND m.mime LIKE 'image/%') OR (m.mime='application/pdf' AND m.status IN ('ready','original only')))";
+
+pub(super) fn pending_sql(id: i64) -> String {
+    let scope = if id > 0 { "m.asset=?5" } else { "?5=0" };
+    format!("SELECT m.asset,m.digest,m.mime='application/pdf',?1 AND m.mime LIKE 'image/%' AND (?5>0 OR coalesce(abs(v.version),0)<>?3),?2 AND (?5>0 OR coalesce(o.version,0) NOT IN (1,?4,-?4))
+ {ELIGIBLE} AND m.asset>?6 AND {scope}
+ AND ((?1 AND m.mime LIKE 'image/%' AND (?5>0 OR coalesce(abs(v.version),0)<>?3)) OR (?2 AND (?5>0 OR coalesce(o.version,0) NOT IN (1,?4,-?4))))
+ ORDER BY m.asset LIMIT 32")
+}
 
 pub fn pending(
     db: &Connection,
@@ -24,11 +34,7 @@ pub fn pending(
     vision: bool,
     ocr: bool,
 ) -> Result<Vec<Value>> {
-    let scope = if id > 0 { "m.asset=?5" } else { "?5=0" };
-    let sql=format!("SELECT m.asset,m.digest,m.mime='application/pdf',?1 AND m.mime LIKE 'image/%' AND (?5>0 OR coalesce(abs(v.version),0)<>?3),?2 AND (?5>0 OR coalesce(o.version,0) NOT IN (1,?4,-?4))
- {ELIGIBLE} AND m.asset>?6 AND {scope}
- AND ((?1 AND m.mime LIKE 'image/%' AND (?5>0 OR coalesce(abs(v.version),0)<>?3)) OR (?2 AND (?5>0 OR coalesce(o.version,0) NOT IN (1,?4,-?4))))
- ORDER BY m.asset LIMIT 32");
+    let sql = pending_sql(id);
     let mut statement = db.prepare(&sql)?;
     let rows=statement.query_map(params![vision,ocr,version,OCR,id,after],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"digest":r.get::<_,String>(1)?,"pdf":r.get::<_,bool>(2)?,"vision":r.get::<_,bool>(3)?,"ocr":r.get::<_,bool>(4)?})))?;
     Ok(rows.collect::<Result<_, _>>()?)

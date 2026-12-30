@@ -1268,6 +1268,20 @@
         repeat.push(performance.now() - begin);
       }
     }
+    // OCR-only has no semantic input to wait for. The tab still mounts
+    // asynchronously, just like the model-backed search form.
+    await wait(".local-ai .ai-tabs button");
+    if (window.previewMode === "ai-vision") {
+      await mark("ai-keepalive");
+      await sleep(32000);
+      await mark("ai-unloaded");
+      await sleep(5000);
+      await mark("ai-reload");
+      await press("Search by meaning");
+      await wait(".local-ai form .ai-main:enabled");
+      if (!find(".ai-results button") || find(".local-ai [role=alert]"))
+        throw Error("Query after encoder expiry failed");
+    }
     await press("Settings");
     await press("Disable AI");
     await mark("ai-recovery");
