@@ -99,6 +99,7 @@ it.each(["playback", "scrolling"])(
       if (playing) {
         await vi.advanceTimersByTimeAsync(1400);
         playing = false;
+        media.dispatchEvent(new Event("pause"));
       } else {
         window.dispatchEvent(new Event("scroll"));
         await vi.advanceTimersByTimeAsync(120);
@@ -113,5 +114,55 @@ it.each(["playback", "scrolling"])(
       media.remove();
       remove.mockRestore();
     }
+  },
+);
+
+it("resumes at the completed cursor for appends, rewinds for restored files", async () => {
+  const cursors: number[] = [];
+  vi.mocked(invoke).mockImplementation(async (_, args: any) => {
+    if (args.action !== "next") return [];
+    cursors.push(args.data.after);
+    return cursors.length === 1 ? [item(12)] : [];
+  });
+  const runner = new Indexer(
+    1,
+    1,
+    { ...settings(a), vision: true },
+    async () => true,
+    () => {},
+  );
+  runner.wake();
+  await vi.runAllTimersAsync();
+  runner.wake();
+  await vi.runAllTimersAsync();
+  runner.wake(0, true);
+  await vi.runAllTimersAsync();
+  expect(cursors).toEqual([0, 12, 12, 0]);
+  runner.stop();
+});
+it.each(["stop", "detach"])(
+  "leaves media wait without a polling timer on %s",
+  async (action) => {
+    const video = document.createElement("video");
+    document.body.append(video);
+    Object.defineProperty(video, "paused", { get: () => false });
+    const runner = new Indexer(
+      1,
+      1,
+      { ...settings(a), vision: true },
+      async () => true,
+      () => {},
+    );
+    vi.mocked(invoke).mockImplementation(async (_, args: any) =>
+      args.action === "next" && !args.data.after ? [item(1)] : [],
+    );
+    runner.wake();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(vi.getTimerCount()).toBe(0);
+    if (action === "stop") runner.stop();
+    video.remove();
+    await vi.runAllTimersAsync();
+    expect(vi.mocked(invoke).mock.calls.length).toBe(action === "stop" ? 1 : 3);
+    runner.stop();
   },
 );

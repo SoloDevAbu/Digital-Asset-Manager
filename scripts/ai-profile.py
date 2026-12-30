@@ -75,12 +75,18 @@ def measure(child, start, threads):
     before = cpu()
     time.sleep(2)
     idle = (cpu() - before) * 50
+    # Sample before closing stdin. The monitor can observe partial process
+    # teardown after EOF and would undercount resident idle weights.
+    settled = process.memory_info().rss
     child.stdin.close()
     assert child.wait(timeout=8) == 0
     monitor.join()
     assert not psutil.pid_exists(child.pid)
     print(json.dumps(dict(
         threads=threads, loadAndFirstTextSeconds=load, meanPromptSeconds=latency,
+        installedBytes=sum((root / name).stat().st_size for name in (
+            "vocab.gz", "model.int8" if (root / "model.int8").exists() else "model.pt")),
+        settledRssMiB=settled/1048576,
         peakRssMiB=max(x for x, _ in samples) / 1048576,
         peakPssMiB=max(y for _, y in samples) / 1048576 or None,
         cpuPercent=usage, imagesPerSecond=len(times)/elapsed,
