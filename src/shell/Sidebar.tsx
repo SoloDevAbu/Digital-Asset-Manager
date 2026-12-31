@@ -5,6 +5,10 @@ import {
   Type,
   ChevronDown,
   Clock3,
+  LibraryBig,
+  BriefcaseBusiness,
+  Camera,
+  Palette,
   Eye,
   Inbox,
   Star,
@@ -27,7 +31,13 @@ import { count, sections, type Library } from "../library/types";
 import { Trees, UndoButtons } from "../organization/Tree";
 import { Icon, Menu } from "./controls";
 
-export type Action = "create" | "open" | "close" | "restore";
+export type Action =
+  | "create"
+  | "open"
+  | "close"
+  | "restore"
+  | "relink"
+  | "switch";
 export function LibraryMenu({
   lib,
   action,
@@ -37,6 +47,15 @@ export function LibraryMenu({
   action: (a: Action) => void;
   settings: (tab: string) => void;
 }) {
+  const symbol: Record<string, typeof Database> = {
+    library: LibraryBig,
+    folder: Folder,
+    camera: Camera,
+    palette: Palette,
+    briefcase: BriefcaseBusiness,
+    heart: Heart,
+  };
+  const Symbol = symbol[lib?.icon || ""] || Database;
   return (
     <Menu
       label="Select library"
@@ -44,7 +63,7 @@ export function LibraryMenu({
       align="libraries"
       trigger={
         <>
-          <Database size={16} />
+          <Symbol size={16} color={lib?.color} />
           <span>{lib?.name || "Select library"}</span>
           <ChevronDown size={14} />
         </>
@@ -69,6 +88,15 @@ export function LibraryMenu({
           >
             <FolderOpen />
             Open library
+          </button>
+          <button
+            onClick={() => {
+              close();
+              settings("libraries");
+            }}
+          >
+            <LibraryBig />
+            Manage libraries
           </button>
           {lib && (
             <>
@@ -129,6 +157,10 @@ export function Sidebar({
             LayoutGrid,
             Type,
             Clock3,
+            LibraryBig,
+            BriefcaseBusiness,
+            Camera,
+            Palette,
             Eye,
             Heart,
             Inbox,

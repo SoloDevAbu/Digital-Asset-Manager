@@ -42,7 +42,7 @@ No server, browser history permission, clipboard listener, telemetry, persistent
 
 The registered host com.solodevabu.dam allowlists Chromium ID ddooojiaemlilfgofbafijnkdbglcmaa and Firefox ID collect@solodevabu.local. The host checks browser launch arguments and accepts version 1 length-prefixed JSON only. Frames are capped at 320 KiB, with 192 KiB acknowledged chunks, one producer and a 45-second idle deadline. Requests use random names, a new session nonce, user-private ~/.dam-bridge-v1 and atomic publication. Only pending requests wait for replies. An opt-in desktop watcher verifies length, signature, dimensions, destinations and session. The running desktop reserves the existing import lease and writes attribution and tags in the asset transaction. Temporary files are removed on transfer completion, disconnect or next enable after a crash. Browser ID checks depend on the browser and the integrity of the local account. They cannot authenticate against another program already running as you. Treat unpacked code and the connector like other trusted local programs.
 
-Watch rules are stored in the app data directory keyed by canonical library location. When replacing a library at the same path, remove old rules first. No new database migration. Existing schema 11 and all original files are preserved.
+Watch rules use the current device registration key. After upgrading from path-only rules, copying or relinking, select the external folders and destinations again. Browser capture requires a fresh connection. See [Library Manager recovery](portable-storage.md).
 
 ## Build and verify
 

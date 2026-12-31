@@ -23,7 +23,35 @@ struct Manifest {
     version: u32,
 }
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Storage {
+    pub originals: u64,
+    pub database: u64,
+    pub thumbnails: u64,
+    pub previews: u64,
+    pub ai: u64,
+    pub trash: u64,
+    pub other: u64,
+}
+impl Storage {
+    #[cfg(test)]
+    pub fn total(&self) -> u64 {
+        [
+            self.originals,
+            self.database,
+            self.thumbnails,
+            self.previews,
+            self.ai,
+            self.trash,
+            self.other,
+        ]
+        .into_iter()
+        .fold(0, u64::saturating_add)
+    }
+}
+
 pub struct Library {
+    pub manager: Option<crate::registry::Entry>,
     pub root: PathBuf,
     _lock: fs::File,
     pub db: Connection,
@@ -32,7 +60,40 @@ pub struct Library {
     pub recent: crate::catalog::Recent,
 }
 
+pub(crate) fn portable(name: &str) -> Result<()> {
+    let key = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let reserved = matches!(
+        key.as_str(),
+        "CON" | "AUX" | "PRN" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        key.strip_prefix(prefix).is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    });
+    ensure!(
+        !reserved
+            && !name.trim().is_empty()
+            && name.len() <= 240
+            && !name.ends_with(['.', ' '])
+            && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+            && !name.chars().any(char::is_control),
+        "Invalid or reserved filename"
+    );
+    Ok(())
+}
 pub fn valid_name(name: &str) -> Result<()> {
+    ensure!(
+        !name.starts_with(".dam-copy-"),
+        "Reserved transfer folder name"
+    );
     ensure!(
         !name.is_empty()
             && name.len() <= 120
@@ -59,12 +120,24 @@ fn configure(db: &Connection) -> Result<()> {
     )?;
     db.busy_timeout(std::time::Duration::from_secs(3))?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-8192;")?;
+    let mode: String = db.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+    ensure!(
+        mode.eq_ignore_ascii_case("wal"),
+        "This storage does not support SQLite WAL"
+    );
     Ok(())
 }
 
 pub fn create(parent: &Path, name: &str) -> Result<Library> {
     let name = name.trim();
     valid_name(name)?;
+    portable(name)?;
+    for dir in parent.canonicalize()?.ancestors() {
+        ensure!(
+            !dir.join("library.json").try_exists()? && !dir.join(DB).try_exists()?,
+            "Choose a location outside existing libraries"
+        );
+    }
     let root = parent.join(name);
     fs::create_dir(&root).context("Choose a new folder name in a writable location")?;
     for dir in DIRS {
@@ -96,6 +169,7 @@ pub fn create(parent: &Path, name: &str) -> Result<Library> {
         },
     )?;
     Ok(Library {
+        manager: None,
         root,
         db,
         revision: 0,
@@ -130,15 +204,13 @@ pub fn open(root: &Path) -> Result<Library> {
             "Linked library files are unsupported"
         );
     }
-    let file = fs::File::open(root.join("library.json"))
-        .context("Choose a folder containing library.json")?;
-    ensure!(file.metadata()?.len() < 4096, "Invalid library manifest");
-    let m: Manifest = serde_json::from_reader(file)?;
+    crate::registry::identity(root).context("Choose a folder containing a valid library.json")?;
     ensure!(
-        m.format == "digital-asset-manager" && m.version == 1,
-        "Unknown library format"
+        !root.metadata()?.permissions().readonly()
+            && !root.join(DB).metadata()?.permissions().readonly(),
+        "Read-only library. Reconnect with write access."
     );
-    let lock = lock_library(root)?;
+    let lock = lock_library(root).context("Cannot acquire a writable library lock")?;
     let mut db = writer(root)?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < 12 {
@@ -178,6 +250,7 @@ pub fn open(root: &Path) -> Result<Library> {
     crate::storage::recover(root, &db)?;
     db.execute_batch("BEGIN IMMEDIATE; ROLLBACK;")?;
     Ok(Library {
+        manager: None,
         root: root.to_owned(),
         db,
         revision: 0,
@@ -185,6 +258,17 @@ pub fn open(root: &Path) -> Result<Library> {
         recent: Default::default(),
         _lock: lock,
     })
+}
+
+pub fn inactive_lock(root: &Path) -> Result<Option<fs::File>> {
+    let path = root.join("database/.dam-lock");
+    ensure!(!crate::storage::linked(&path), "Invalid lock file");
+    let Ok(file) = fs::File::open(path) else {
+        return Ok(None);
+    };
+    file.try_lock()
+        .context("Close the library in other windows first")?;
+    Ok(Some(file))
 }
 
 fn lock_library(root: &Path) -> Result<fs::File> {

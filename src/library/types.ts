@@ -1,4 +1,8 @@
 export interface Library {
+  library_id?: string;
+  device_key?: string;
+  icon?: string;
+  color?: string;
   session: number;
   cache_bytes?: number;
   original_bytes?: number;

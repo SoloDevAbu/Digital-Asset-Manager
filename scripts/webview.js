@@ -1440,6 +1440,28 @@
       await wait(".tile img");
       find('[aria-label="Settings"]').click();
       await wait('[role="dialog"]');
+      // Exercise the real lazy manager, registry, progress channel and storage
+      // worker on a disposable catalog on all three native platforms.
+      const clickText = async (selector, text) => {
+        const until = performance.now() + 10000;
+        while (performance.now() < until) {
+          const button = [...document.querySelectorAll(selector)].find(
+            (el) => el.textContent.trim() === text && !el.disabled,
+          );
+          if (button) {
+            button.click();
+            return;
+          }
+          await frame();
+        }
+        throw Error("Missing manager action " + text);
+      };
+      await clickText('[role="dialog"] button', "Manage libraries");
+      await clickText(".lm-tabs button", "Storage");
+      await clickText(".lm-body button", "Calculate usage");
+      await wait(".lm-bar");
+      if (document.querySelectorAll(".lm-usage").length !== 7)
+        throw Error("Incomplete storage breakdown");
       // Let WebKit finish pending blob loads before tearing down the webview.
       await wait("footer .ready");
       await Promise.all([...document.images].map((img) => img.decode()));
@@ -1451,6 +1473,67 @@
     await sleep(5000);
     await mark("idle");
     await sleep(10000);
+    if (window.__switchPeer) {
+      // One native open followed by 24 switches via registered identities.
+      // Only the initial library may be seeded with AI preferences.
+      if (window.__importBench) {
+        await importFiles();
+        await wait('[data-stage="Complete"]');
+        find('[aria-label="Dismiss import"]').click();
+        await wait('.tile[data-managed="true"]');
+        const queued = await window.__TAURI_INTERNALS__.invoke("local_ai", {
+          session: 1,
+          action: "status",
+          data: {},
+        });
+        if (!queued.images || queued.images === queued.vision)
+          throw Error("Use fresh managed images for the live index switch");
+        await mark("switch-during-index");
+      }
+      const times = [[], []];
+      for (let i = 0; i <= 24; i++) {
+        if (i % 6 === 0) await mark("peer-" + i);
+        const previous = find("footer .path").textContent;
+        find('[aria-label="Select library"]').click();
+        const menu = await wait(".libraries .popup");
+        const choose = (root, text) =>
+          [...root.querySelectorAll("button")].find(
+            (el) => el.textContent.trim() === text,
+          );
+        let button = choose(menu, "Open library");
+        if (i) {
+          choose(menu, "Manage libraries").click();
+          (await wait('.lm-list button[aria-pressed="false"]')).click();
+          await frame();
+          const until = performance.now() + 8000;
+          while (!(button = choose(find(".lm-body"), "Open library"))) {
+            if (performance.now() > until)
+              throw Error("Missing registered switch");
+            await frame();
+          }
+        }
+        const before = performance.now();
+        button.click();
+        while (find("footer .path")?.textContent === previous) {
+          if (performance.now() - before > 12000)
+            throw Error("Library did not change");
+          await frame();
+        }
+        (await wait(".tile")).click();
+        await wait(".details dl");
+        await ready();
+        if (i) times[i % 2].push(performance.now() - before);
+      }
+      await mark("switch-recovery");
+      await sleep(15000);
+      await send(
+        JSON.stringify({
+          primary: distribution(times[1]),
+          peer: distribution(times[0]),
+        }),
+      );
+      return;
+    }
     if (window.__switchBench) {
       const durations = [];
       for (let i = 0; i < 24; i++) {

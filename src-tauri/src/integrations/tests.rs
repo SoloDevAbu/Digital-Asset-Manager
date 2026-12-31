@@ -274,3 +274,29 @@ fn busy_writer_recovers_before_publication() -> Result<()> {
     assert_eq!(fs::read(p)?, bytes);
     Ok(())
 }
+
+#[test]
+fn delayed_capture_cannot_use_a_new_library_with_identical_destination_ids() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (s, ctx) = setup(tmp.path())?;
+    let data = png(tmp.path())?;
+    let request = tmp.path().join("queued.req");
+    wire::publish(
+        &request,
+        &json!({
+            "v":1, "session":"old",
+            "capture":{"name":"Pending","mime":"image/png","size":data.len(),"description":"","source":"","direct":"","title":"","tags":"","folder":1,"collection":1}
+        }),
+    )?;
+    fs::write(request.with_extension("data"), &data)?;
+    let next = library::create(tmp.path(), "Second")?;
+    next.db.execute_batch("INSERT INTO folders(id,name) VALUES(1,'Other'); INSERT INTO collections(id,name) VALUES(1,'New');")?;
+    *s.active.lock().unwrap() = Some(next);
+    s.session.store(1, SeqCst);
+    // The old envelope and its bridge token are still valid. The old
+    // context must fail at the import lease even before watcher teardown.
+    let result = browser::process(&ctx, "old", &request, &AtomicBool::new(true));
+    assert!(result.unwrap_err().to_string().contains("Library changed"));
+    assert_eq!(s.with(1, |l| Ok(l.info(1)?.counts["all"]))?, 0);
+    Ok(())
+}

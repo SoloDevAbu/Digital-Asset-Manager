@@ -32,6 +32,11 @@ pub fn event(window: &Window, event: &WindowEvent) {
         }
         WindowEvent::Destroyed => crate::integrations::shutdown(&state),
         WindowEvent::CloseRequested { api, .. } => {
+            if state.libraries.busy() {
+                api.prevent_close();
+                let _ = window.emit("library-busy", ());
+                return;
+            }
             if state.board_dirty.load(SeqCst)
                 || state.drafting.load(SeqCst)
                 || state.organizing.load(SeqCst)
@@ -55,6 +60,9 @@ impl Drop for Lease<'_> {
 }
 pub(crate) fn reserve(s: &State, session: u64, ctrl: Arc<Control>) -> Result<(PathBuf, Lease<'_>)> {
     s.with(session, |lib| {
+        if let Some(entry) = &lib.manager {
+            crate::registry::attached(entry)?;
+        }
         ensure!(!s.organizing.load(SeqCst), "Finish the current edit first");
         let mut lock = s.task.lock().unwrap();
         ensure!(lock.is_none(), "Another library operation is running");

@@ -976,6 +976,7 @@ dependencies = [
  "resvg",
  "rfd",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -989,6 +990,7 @@ dependencies = [
  "ureq",
  "url",
  "walkdir",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

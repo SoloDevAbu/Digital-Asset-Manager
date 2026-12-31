@@ -205,7 +205,6 @@ impl Active {
     }
 }
 pub(super) fn activate(s: &Shared, app: AppHandle, session: u64) {
-    use sha2::{Digest, Sha256};
     let mut a = s.integrations.active.lock().unwrap();
     if s.session.load(SeqCst) != session {
         return;
@@ -216,16 +215,21 @@ pub(super) fn activate(s: &Shared, app: AppHandle, session: u64) {
     };
     s.integrations.log.lock().unwrap().clear();
     s.integrations.drag.lock().unwrap().take();
-    let Ok(root) = s.with(session, |l| Ok(l.root.canonicalize()?)) else {
+    let Ok(key) = s.with(session, |l| {
+        Ok(l.manager
+            .as_ref()
+            .context("Unregistered library")?
+            .key
+            .clone())
+    }) else {
         return;
     };
     let Ok(dir) = app.path().app_data_dir() else {
         return;
     };
-    a.prefs = dir.join(format!(
-        "watches-{}.json",
-        crate::storage::hex(Sha256::new().chain_update(root.as_os_str().as_encoded_bytes()))
-    ));
+    // A path alone grants no watch authority. A reconnected drive or a
+    // replacement at the same location must be authorized independently.
+    a.prefs = dir.join(format!("watches-v2-{key}.json"));
     let ctx = ContextState {
         state: Arc::downgrade(s),
         session,
