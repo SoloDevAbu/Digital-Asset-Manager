@@ -6,6 +6,10 @@ use std::collections::BTreeMap;
 
 #[derive(Serialize)]
 pub struct Info {
+    pub library_id: Option<String>,
+    pub device_key: Option<String>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
     pub name: String,
     pub path: String,
     pub created: i64,
@@ -19,6 +23,19 @@ pub struct Info {
     pub cache_bytes: i64,
     pub original_bytes: i64,
 }
+impl Info {
+    pub fn registered(mut self, entry: Option<&crate::registry::Entry>) -> Self {
+        if let Some(e) = entry {
+            self.name = e.name.clone();
+            self.library_id = Some(e.id.clone());
+            self.device_key = Some(e.key.clone());
+            self.icon = Some(e.icon.clone());
+            self.color = Some(e.color.clone());
+        }
+        self
+    }
+}
+
 #[derive(Clone, Default, Deserialize, PartialEq)]
 pub struct Query {
     pub scope: String,
@@ -227,6 +244,10 @@ impl Library {
             .filter_map(|key| key.strip_prefix("format:").map(str::to_owned))
             .collect();
         Ok(Info {
+            library_id: None,
+            device_key: None,
+            icon: None,
+            color: None,
             name,
             created,
             session,
@@ -251,7 +272,8 @@ impl Library {
             cache_bytes: db.query_row("SELECT bytes FROM cache_usage", [], |r| r.get(0))?,
             original_bytes: *counts.get("bytes").unwrap_or(&0),
             counts,
-        })
+        }
+        .registered(self.manager.as_ref()))
     }
 
     fn matching(&self, q: &Query) -> Result<View> {

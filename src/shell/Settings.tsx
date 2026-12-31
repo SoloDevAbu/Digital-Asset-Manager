@@ -14,7 +14,7 @@ import {
   Info,
   X,
 } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { LabelSettings } from "../organization/Tags";
 import { Icon } from "./controls";
 import { shortcuts } from "./shortcuts";
@@ -222,7 +222,12 @@ export function Settings({
           {tab === "Color labels" &&
             (lib ? <LabelSettings /> : <p>Open a library to manage labels.</p>)}
           {tab === "General" &&
-            toggle("reopen", "Reopen last library on startup")}
+            toggle("reopen", "Open default or last library on startup")}
+          {["General", "Library", "Storage and Cache"].includes(tab) && (
+            <Button disabled={!isTauri()} onClick={() => setTab("libraries")}>
+              Manage libraries
+            </Button>
+          )}
           {tab === "Appearance" && (
             <>
               {select("theme", "Theme", ["System", "Light", "Dark"])}

@@ -27,6 +27,21 @@ it("keeps opt-in and rules on the device and scoped to each library", () => {
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it("does not transfer automatic indexing to a copy or replacement at the same path", () => {
+  const original = { ...a, device_key: "one" };
+  localStorage.setItem(key(a), JSON.stringify({ enabled: true }));
+  expect(enabled(original)).toBe(false);
+  localStorage.setItem(
+    key(original),
+    JSON.stringify({ enabled: true, auto: 0.44 }),
+  );
+  expect(enabled({ ...original, session: 42 })).toBe(true);
+  expect(settings({ ...original, device_key: "two" })).toMatchObject({
+    enabled: false,
+    auto: 0,
+  });
+});
+
 const item = (id: number) => ({ id, digest: "key" + id, vision: true });
 it("coalesces requests, prioritizes a selected image and stops when idle", async () => {
   const order: number[] = [];

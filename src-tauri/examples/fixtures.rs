@@ -8,6 +8,8 @@ mod color;
 mod discovery;
 #[path = "../src/library.rs"]
 mod library;
+#[path = "../src/registry.rs"]
+mod registry;
 #[path = "../src/storage.rs"]
 mod storage;
 use anyhow::{ensure, Result};

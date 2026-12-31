@@ -1,6 +1,6 @@
 # Local AI and visual intelligence
 
-Open a library and choose **Settings → Local AI**. The scan icon beside Search also opens this workspace. Processing is off by default. Packages are shared on the device. Choices, CPU budget, category rules and pause state are specific to the device and library. Select installed packages, then **Enable AI**. Existing search, previews and editing work without either package.
+Open a library and choose **Settings → Local AI**. The scan icon beside Search also opens this workspace. Processing is off by default. Packages are shared on the device. Choices, CPU budget, category rules and pause state are specific to the device and library. The first upgrade from path-based preferences and a fresh registration both require renewed opt-in. Existing indexes remain in the catalog. Select installed packages, then **Enable AI**. Existing search, previews and editing work without either package.
 
 For limited memory choose **Compact** and **Low CPU**. See the [Phase 14.1 measurements](phase-14-1-performance.md), [encoder formats](ai-encoder.md), [retrieval controls](ai-retrieval.md), [OCR profile](ai-ocr.md) and [4K control](ai-media-control.md).
 

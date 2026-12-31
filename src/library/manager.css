@@ -1,0 +1,345 @@
+.lm {
+  display: grid;
+  grid-template-columns: min(37%, 320px) minmax(0, 1fr);
+  width: min(94vw, 880px);
+  height: min(95vh - 60px, 596px);
+}
+
+.lm :is(fieldset, select, input, span) {
+  min-width: 0;
+}
+.lm :is(.secondary, [data-slot]) {
+  padding: 0 11px;
+}
+.lm p {
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 14px 0;
+}
+.lm .lm-row,
+.lm-start,
+.lm-choices,
+.lm-usage,
+.lm-tabs,
+.lm-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.lm-rail,
+.lm-main {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lm-rail {
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+}
+.lm-rail > .lm-row,
+.lm-start {
+  padding: 14px;
+  gap: 7px;
+}
+.lm-rail > .lm-row:last-child,
+.lm-start {
+  border-top: 1px solid var(--line);
+}
+.lm-rail .lm-row button {
+  flex: 1;
+  white-space: nowrap;
+}
+.lm select {
+  height: 34px;
+  padding: 0 7px;
+}
+.lm-search {
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  height: 34px;
+  gap: 7px;
+  color: var(--muted);
+  background: var(--bg);
+  flex: 1;
+  min-width: 0;
+}
+.lm-search input {
+  width: 100%;
+  outline: none;
+  color: var(--ink);
+}
+.lm-search:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.lm-list,
+.lm-body {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.lm-list {
+  padding: 0 10px 8px;
+}
+.lm-list h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 620;
+  color: var(--muted);
+  margin: 4px 9px 7px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.lm-list section + section {
+  margin-top: 16px;
+}
+.lm-list button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 10px;
+  gap: 10px;
+  margin-bottom: 2px;
+  border-radius: 10px;
+}
+.lm-list button[aria-pressed="true"],
+.lm-list button[aria-pressed="true"]:hover {
+  background: var(--highlight);
+  color: var(--accent);
+}
+.lm-list .lm-badge + span,
+.lm-identity div {
+  flex: 1;
+  min-width: 0;
+}
+.lm-list small,
+.lm-list strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lm-list strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.lm-list small {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.lm-list .lm-open {
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-weight: 600;
+}
+.lm-list button > svg,
+.lm-list h3 svg {
+  color: var(--muted);
+  width: 14px;
+  height: 14px;
+}
+.lm-badge {
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  flex: none;
+  border-radius: 10px;
+  background: currentColor;
+  box-shadow:
+    inset 0 1px 2px #ffffff35,
+    inset 0 0 0 1px #0001;
+}
+.lm-badge svg {
+  width: 20px;
+  height: 20px;
+  color: white;
+  filter: drop-shadow(0 1px 2px #0004);
+}
+.lm-start {
+  padding-inline: 24px;
+  color: var(--text);
+}
+.lm-start svg {
+  color: var(--muted);
+}
+.lm-start select {
+  width: 58%;
+  margin-left: auto;
+  text-overflow: ellipsis;
+}
+.lm-body {
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.lm-body .lm-identity {
+  gap: 6px;
+}
+.lm-identity .lm-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  margin-right: 7px;
+}
+.lm-identity .lm-badge svg {
+  width: 25px;
+  height: 25px;
+}
+.lm-identity h2 {
+  font-size: 19px;
+  letter-spacing: -0.5px;
+}
+.lm-identity div span {
+  color: var(--muted);
+  display: block;
+  margin-top: 3px;
+}
+.lm-identity button[aria-pressed="true"],
+.lm-choices button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--highlight);
+}
+.lm-identity button[aria-pressed="true"] svg {
+  fill: var(--accent);
+}
+.lm-body .lm-path {
+  justify-content: space-between;
+  margin: 16px 0 18px;
+  padding: 3px 5px 3px 12px;
+  border-radius: 7px;
+  background: var(--soft);
+  font-size: 12px;
+  user-select: text;
+}
+.lm-tabs {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 18px;
+  gap: 16px;
+}
+.lm-tabs button {
+  padding: 0 4px 9px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.lm-tabs button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.lm-body dl {
+  row-gap: 13px;
+  margin-bottom: 22px;
+}
+.lm-body dd {
+  color: var(--ink);
+  font-weight: 500;
+}
+.lm-body :is(.lm-row, .lm-tabs) button:not([data-slot], .secondary) {
+  padding-inline: 7px;
+}
+.lm-body h3 {
+  font-size: 15px;
+}
+.lm-body .lm-row h3 {
+  margin: 0 auto 0 0;
+}
+.lm-body form {
+  padding: 0;
+  width: auto;
+}
+.lm-choices {
+  margin: 6px 0 19px;
+}
+.lm-choices button {
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.lm-choices button[style],
+.lm-choices input[type="color"] {
+  width: 25px;
+  height: 25px;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 50%;
+  color: white;
+  padding: 0;
+  margin: 0;
+  border: none;
+}
+.lm-choices input[type="color"] {
+  overflow: hidden;
+  cursor: pointer;
+}
+.lm-choices button[style][aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 3px var(--muted);
+}
+.lm-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 6px;
+  overflow: hidden;
+  margin: 12px 0;
+}
+.lm-usage {
+  font-variant-numeric: tabular-nums;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.lm-usage i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+.lm-usage span {
+  margin-left: auto;
+  color: var(--ink);
+  font-weight: 500;
+}
+.lm-body > [role] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  margin: 0 0 18px;
+  background: var(--highlight);
+  border-radius: 8px;
+  color: var(--text);
+  user-select: text;
+}
+.lm-empty,
+.lm-job {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  margin: 65px auto 0;
+  max-width: 310px;
+}
+.lm-empty > svg {
+  width: 45px;
+  height: 45px;
+  margin-bottom: 14px;
+  color: var(--accent);
+}
+.lm-job progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+@media (max-width: 860px) {
+  .lm {
+    grid-template-columns: 282px minmax(0, 1fr);
+  }
+  .lm-rail .lm-row button {
+    padding-inline: 6px;
+  }
+  .lm-body {
+    padding: 18px;
+  }
+}

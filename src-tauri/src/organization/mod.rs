@@ -199,6 +199,9 @@ pub async fn organize(
                 request.action != "delete" || s.task.lock().unwrap().is_none(),
                 "Finish the import before deleting a destination"
             );
+            if let Some(entry) = &lib.manager {
+                crate::registry::attached(entry)?;
+            }
             ensure!(!s.organizing.swap(true, SeqCst), "Another edit is running");
             let busy = Busy(&s.organizing);
             s.cancel_edit.store(false, SeqCst);

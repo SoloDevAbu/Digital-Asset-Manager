@@ -22,35 +22,7 @@ struct Naming {
     search: Option<Regex>,
     tokens: Regex,
 }
-pub(crate) fn portable(name: &str) -> Result<()> {
-    let key = name
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end()
-        .to_ascii_uppercase();
-    let reserved = matches!(
-        key.as_str(),
-        "CON" | "AUX" | "PRN" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ["COM", "LPT"].iter().any(|prefix| {
-        key.strip_prefix(prefix).is_some_and(|n| {
-            matches!(
-                n,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        })
-    });
-    ensure!(
-        !reserved
-            && !name.trim().is_empty()
-            && name.len() <= 240
-            && !name.ends_with(['.', ' '])
-            && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
-            && !name.chars().any(char::is_control),
-        "Invalid or reserved filename"
-    );
-    Ok(())
-}
+pub(crate) use crate::library::portable;
 impl Naming {
     fn new(data: &Value) -> Result<Self> {
         let p: Pattern = serde_json::from_value(data.clone())?;

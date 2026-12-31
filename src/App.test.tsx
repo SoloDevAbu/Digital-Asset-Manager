@@ -26,6 +26,7 @@ test("reports an unavailable drive and allows choosing another library", async (
   fireEvent.click(screen.getByRole("button", { name: "Open library" }));
   expect(invoke).toHaveBeenCalledWith("library_action", {
     action: "open",
+    session: 0,
     name: undefined,
   });
   await screen.findByText("Welcome to Asset Manager");

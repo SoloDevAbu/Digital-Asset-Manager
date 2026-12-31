@@ -80,6 +80,7 @@ function Count({ picks }: { picks: Picks }) {
   return <span>{count(n)} selected</span>;
 }
 import { enabled as aiEnabled } from "./ai/bridge";
+const LibraryManager = lazy(() => import("./library/Manager"));
 const AIWorkspace = lazy(() => import("./ai/Workspace"));
 const FontWorkspace = lazy(() => import("./fonts/Workspace"));
 const Integrations = lazy(() => import("./shell/Integrations"));
@@ -126,9 +127,12 @@ export function App() {
   const switching = useRef(false);
   const [error, fail] = useState("");
   const [dialog, setDialog] = useState("");
+  const currentDialog = useRef(dialog);
+  currentDialog.current = dialog;
   const [boardDrop, setBoardDrop] = useState<Record<string, unknown>>();
   useEffect(() => {
     function open(e: Event) {
+      if (currentDialog.current === "libraries" || switching.current) return;
       if (pending()) return fail("Save or cancel your inspector edit first.");
       setBoardDrop((e as CustomEvent).detail);
       setDialog("boards");
@@ -264,6 +268,38 @@ export function App() {
     [session, prefs.workers, prefs.disk, prefs.memory, epoch],
   );
   useEffect(() => () => cache.dispose(), [cache]);
+  function showSettings(tab: string) {
+    if (pending() && ["duplicates", "boards", "libraries"].includes(tab)) {
+      fail("Save or cancel the inspector edit first.");
+      return;
+    }
+    setDialog(tab);
+  }
+  useEffect(() => {
+    if (!isTauri()) return;
+    const off = listen("manage-libraries", () => {
+      if (
+        !switching.current &&
+        !currentDialog.current &&
+        !document.querySelector('[role="dialog"],[role="alertdialog"]')
+      )
+        showSettings("libraries");
+    }).catch(() => undefined);
+    const busy = listen("library-busy", () =>
+      fail("Finish or cancel the library operation before closing."),
+    ).catch(() => undefined);
+    return () => {
+      void off.then((fn) => fn?.());
+      void busy.then((fn) => fn?.());
+    };
+  }, []);
+  function replaceLibrary(result: Library | null) {
+    setLib(result);
+    setBoardDrop(undefined);
+    picks.clear();
+    finder.reset();
+    invalidateOrganization();
+  }
   async function action(a: Action, name?: string) {
     if (switching.current || !isTauri()) return;
     if (pending()) {
@@ -283,13 +319,11 @@ export function App() {
     try {
       const result = await invoke<Library | null>("library_action", {
         action: a,
+        session,
         name,
       });
       if (result || a === "close") {
-        setLib(result);
-
-        picks.clear();
-        finder.reset();
+        replaceLibrary(result);
       }
     } catch (err) {
       fail(String(err));
@@ -727,11 +761,7 @@ export function App() {
                   lib={lib}
                   scope={scope}
                   go={go}
-                  settings={(s) =>
-                    pending() && ["duplicates", "boards"].includes(s)
-                      ? fail("Save or cancel the inspector edit first.")
-                      : setDialog(s)
-                  }
+                  settings={showSettings}
                   toggle={() => change({ sidebar: false })}
                   action={action}
                 />
@@ -756,11 +786,7 @@ export function App() {
                 }
                 prefs={prefs}
                 change={change}
-                settings={(s) =>
-                  pending() && ["duplicates", "boards"].includes(s)
-                    ? fail("Save or cancel the inspector edit first.")
-                    : setDialog(s)
-                }
+                settings={showSettings}
                 action={action}
               />
               {lib && <Breadcrumbs />}
@@ -921,7 +947,22 @@ export function App() {
               />
             </Suspense>
           )}
-          {dialog === "boards" && lib ? (
+          {dialog === "libraries" ? (
+            <Suspense>
+              <LibraryManager
+                lib={lib}
+                close={() => setDialog("")}
+                action={action}
+                reopen={prefs.reopen}
+                setReopen={(reopen) => change({ reopen })}
+                refresh={(info, resetCache) => {
+                  if (info.session !== session) replaceLibrary(info);
+                  else setLib(info);
+                  if (resetCache) reset((n) => n + 1);
+                }}
+              />
+            </Suspense>
+          ) : dialog === "boards" && lib ? (
             <Suspense>
               <Boards
                 key={session}
@@ -972,7 +1013,7 @@ export function App() {
             !["import", "files", "folders", "ai"].includes(dialog) && (
               <Settings
                 tab={dialog}
-                setTab={setDialog}
+                setTab={showSettings}
                 prefs={prefs}
                 change={change}
                 lib={lib}

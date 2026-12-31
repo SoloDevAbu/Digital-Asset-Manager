@@ -14,12 +14,15 @@ mod embedded;
 mod fonts;
 mod import;
 mod integrations;
+mod libraries;
 mod library;
 mod manage;
 mod media;
 mod operations;
 mod organization;
+mod portable;
 mod preview;
+mod registry;
 mod review;
 mod similar;
 mod storage;
@@ -38,10 +41,11 @@ use std::{
         Arc, Mutex,
     },
 };
-use tauri::{AppHandle, Manager};
+use tauri::Manager;
 
 #[derive(Default)]
 struct State {
+    libraries: libraries::Manager,
     ai: ai::Manager,
     integrations: integrations::Manager,
     editor: edit::Editor,
@@ -97,122 +101,6 @@ async fn job<T: Send + 'static>(
     })
     .await
     .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn library_action(
-    app: AppHandle,
-    state: tauri::State<'_, Shared>,
-    action: String,
-    name: Option<String>,
-) -> Reply<Option<Info>> {
-    let settings = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let result = job(&state, move |state| {
-        let last = settings.join("last-library.json");
-        #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
-        let sandbox = {
-            let path = PathBuf::from(
-                std::env::var_os("DAM_TEST_LIBRARY").context("Choose an isolated test library")?,
-            );
-            ensure!(
-                path.join(".dam-fixture").is_file(),
-                "Expected a generated fixture library"
-            );
-            Some(path)
-        };
-        #[cfg(not(any(feature = "native-smoke", feature = "bench-ui")))]
-        let sandbox: Option<PathBuf> = None;
-        let next = match action.as_str() {
-            "restore" => {
-                if let Some(ref path) = sandbox {
-                    Some(library::open(path)?)
-                } else if last.try_exists()? {
-                    Some(library::open(&serde_json::from_slice::<PathBuf>(
-                        &fs::read(&last)?,
-                    )?)?)
-                } else {
-                    return Ok(None);
-                }
-            }
-            "close" => None,
-            #[cfg(feature = "bench-ui")]
-            "open" if std::env::var_os("DAM_SWITCH_BENCH").is_some() => {
-                Some(library::open(sandbox.as_ref().context("Missing fixture")?)?)
-            }
-            "open" | "create" => {
-                let create = action == "create";
-                let dialog = rfd::FileDialog::new().set_title(if create {
-                    "Choose a parent folder for your new library"
-                } else {
-                    "Choose a library folder"
-                });
-                let Some(dir) = dialog.pick_folder() else {
-                    return Ok(None);
-                };
-                Some(if create {
-                    library::create(&dir, &name.context("Missing library name")?)?
-                } else {
-                    library::open(&dir)?
-                })
-            }
-            _ => anyhow::bail!("Unknown library action"),
-        };
-        let mut active = state
-            .active
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Library unavailable"))?;
-        ensure!(
-            !state.board_dirty.load(SeqCst)
-                && state.task.lock().unwrap().is_none()
-                && !state.organizing.load(SeqCst),
-            "Wait for the library operation to finish or cancel the import"
-        );
-        let session = state.session.load(SeqCst) + 1;
-        let info = next.as_ref().map(|lib| lib.info(session)).transpose()?;
-        if sandbox.is_none() {
-            fs::create_dir_all(&settings)?;
-            if let Some(lib) = &next {
-                let temp = tempfile::NamedTempFile::new_in(settings)?;
-                serde_json::to_writer(temp.as_file(), &lib.root)?;
-                temp.persist(last)?;
-            } else if last.try_exists()? {
-                fs::remove_file(last)?;
-            }
-        }
-        state.session.store(session, SeqCst);
-        state.ai.reset();
-        state.viewer.clear();
-        state.inspector.clear();
-        state.font_scan.store(0, SeqCst);
-        state.colors.reset(session);
-        *state.review.lock().unwrap() = review::Results::default();
-        state.latest.store(0, SeqCst);
-        *state.retry.lock().unwrap() = None;
-        state.dropped.lock().unwrap().clear();
-        *active = next;
-        drop(active);
-        state.editor.clear();
-        Ok(info)
-    })
-    .await?;
-    // Bench WebViews are incognito. Seed the saved opt-in before returning
-    // the generated fixture to React so startup follows the real lazy path.
-    #[cfg(feature = "bench-ui")]
-    if let Some(info) = &result {
-        if std::env::var("DAM_AI_START").as_deref() == Ok("1") {
-            let key =
-                serde_json::to_string(&format!("dam.local-ai.1/{}/{}", info.path, info.created))
-                    .map_err(|e| e.to_string())?;
-            app.get_webview_window("main")
-                .ok_or("Missing benchmark window")?
-                .eval(format!(r#"localStorage.setItem({key}, JSON.stringify({{enabled:true,vision:true,ocr:true}}))"#))
-                .map_err(|e| e.to_string())?;
-        }
-    }
-    if result.is_some() || state.active.lock().unwrap().is_none() {
-        integrations::activate(&state, app, state.session.load(SeqCst));
-    }
-    Ok(result)
 }
 
 #[tauri::command]
@@ -406,7 +294,7 @@ async fn trim_cache(state: tauri::State<'_, Shared>, session: u64, limit: i64) -
 
 #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
 #[tauri::command]
-fn finish_smoke(app: AppHandle, report: String) {
+fn finish_smoke(app: tauri::AppHandle, report: String) {
     #[cfg(feature = "bench-ui")]
     if matches!(report.as_str(), "MARK sidebar" | "MARK organization") {
         println!(
@@ -429,9 +317,10 @@ fn finish_smoke(app: AppHandle, report: String) {
 
 #[tauri::command]
 fn metadata_pending(state: tauri::State<'_, Shared>, session: u64, dirty: bool) {
-    if session == state.session.load(SeqCst) {
+    let _ = state.with(session, |_| {
         state.drafting.store(dirty, SeqCst);
-    }
+        Ok(())
+    });
 }
 fn main() {
     if std::env::args_os()
@@ -450,6 +339,13 @@ fn main() {
             tauri::async_runtime::spawn_blocking(move || {
                 responder.respond(preview::respond(&state, req))
             });
+        })
+        .menu(libraries::menu)
+        .on_menu_event(|app, event| {
+            if event.id() == "manage-libraries" {
+                use tauri::Emitter;
+                let _ = app.emit("manage-libraries", ());
+            }
         })
         .on_window_event(operations::event);
     #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
@@ -482,6 +378,9 @@ fn main() {
             #[cfg(feature = "bench-ui")]
             if std::env::var_os("DAM_SWITCH_BENCH").is_some() {
                 window.eval("window.__switchBench=true").unwrap();
+                if std::env::var_os("DAM_SWITCH_PEER").is_some() {
+                    window.eval("window.__switchPeer=true").unwrap();
+                }
             }
             #[cfg(feature = "bench-ui")]
             if std::env::var_os("DAM_COLOR_BENCH").is_some() {
@@ -567,7 +466,10 @@ fn main() {
             preview::preview_open,
             preview::preview_close,
             preview::waveform,
-            library_action,
+            libraries::library_action,
+            libraries::library_manager,
+            libraries::library_storage,
+            libraries::cancel_storage,
             page,
             detail,
             metadata_pending,

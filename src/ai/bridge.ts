@@ -11,6 +11,7 @@ export function openAI(id = 0, tab = "Search") {
   window.dispatchEvent(new CustomEvent("dam-ai", { detail: { id, tab } }));
 }
 export function key(lib: Library) {
+  if (lib.device_key) return "dam.local-ai.2/" + lib.device_key;
   return "dam.local-ai.1/" + lib.path + "/" + lib.created;
 }
 export function enabled(lib: Library) {
