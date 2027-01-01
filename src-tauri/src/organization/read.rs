@@ -109,7 +109,6 @@ pub(super) fn browse(db: &Connection, r: &Request) -> Result<Value> {
     let mut stmt = db.prepare_cached(&sql)?;
     let names = stmt
         .column_names()
-        .iter()
         .map(|s| s.to_string())
         .collect::<Vec<_>>();
     let mut rows = stmt.query(params_from_iter(args))?;

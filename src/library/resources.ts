@@ -229,6 +229,9 @@ class CachedImage {
   release() {
     if (--this.leases === 0 && this.url) {
       if (this.url.startsWith("blob:")) URL.revokeObjectURL(this.url);
+      // Keep only tiny inline encodings for remounts. Even a two-byte
+      // base64 string plus the original fits the existing 64 KiB charge.
+      else if (this.bytes.byteLength <= 16 * 1024) return;
       this.url = undefined;
     }
   }
@@ -260,6 +263,7 @@ export class Thumbs {
     );
   }
   subscribe = (cb: () => void) => {
+    if (this.closed) return () => {};
     this.listeners.add(cb);
     return () => {
       this.listeners.delete(cb);
@@ -288,6 +292,12 @@ export class Thumbs {
   }
   private cleanup = new Set<() => void>();
   onDispose(fn: () => void) {
+    if (this.closed) {
+      // A lazy module may finish initializing after its library has closed.
+      // Let constructors finish assigning their disposer before invoking it.
+      queueMicrotask(fn);
+      return () => false;
+    }
     this.cleanup.add(fn);
     return () => this.cleanup.delete(fn);
   }
@@ -299,6 +309,9 @@ export class Thumbs {
     this.cleanup.clear();
     this.listeners.clear();
     this.cache.clear();
+    // In-flight IPC owns the Task until it settles. Break references to
+    // unmounted consumers immediately, including canceled prefetch leases.
+    for (const task of this.queue.values()) task.listeners.clear();
     this.queue.clear();
   }
   promote(key: number, edge: number, priority: number) {
@@ -314,6 +327,10 @@ export class Thumbs {
     priority: number,
     cb: (data: CachedImage | null) => void,
   ) {
+    if (this.closed) {
+      cb(null);
+      return;
+    }
     const id = key + ":" + edge;
     const hit = this.cache.get(id);
     if (hit) {
@@ -341,7 +358,12 @@ export class Thumbs {
     }
     return () => {
       task.listeners.delete(cb);
-      if (!task.listeners.size && !this.active.has(id)) {
+      if (
+        !this.closed &&
+        !task.listeners.size &&
+        !this.active.has(id) &&
+        this.queue.get(id) === task
+      ) {
         this.queue.delete(id);
         this.notify();
       }

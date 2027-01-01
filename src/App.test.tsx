@@ -128,41 +128,50 @@ test("emptying trash requires explicit confirmation", async () => {
   await screen.findByRole("button", { name: "Empty Trash" });
 });
 
-test("small previews share an inline URL until the last tile unmounts", async () => {
-  const thumbs = new Thumbs(1, 1, 16, 8);
-  const bytes = new Uint8Array([137, 80, 78, 71]);
-  vi.mocked(invoke).mockResolvedValue(bytes.buffer);
-  const encode = vi.fn(() => "iVBORw==");
-  const original = Object.getOwnPropertyDescriptor(
-    Uint8Array.prototype,
-    "toBase64",
-  );
-  Object.defineProperty(Uint8Array.prototype, "toBase64", {
-    value: encode,
-    configurable: true,
-  });
-  try {
-    const urls: string[] = [];
-    const releases: (() => void)[] = [];
-    const mount = () =>
-      thumbs.load(20, 128, 1, (image) => {
-        urls.push(image!.acquire());
-        releases.push(() => image!.release());
-      });
-    mount();
-    mount();
-    await vi.waitFor(() => expect(urls).toHaveLength(2));
-    expect(urls).toEqual(Array(2).fill("data:image/png;base64,iVBORw=="));
-    expect(encode).toHaveBeenCalledTimes(1);
-    releases.forEach((release) => release());
-    mount();
-    expect(encode).toHaveBeenCalledTimes(2);
-    expect(invoke).toHaveBeenCalledTimes(1);
-    releases[2]();
-  } finally {
-    thumbs.dispose();
-    if (original)
-      Object.defineProperty(Uint8Array.prototype, "toBase64", original);
-    else Reflect.deleteProperty(Uint8Array.prototype, "toBase64");
-  }
-});
+test.each([
+  [4, 1],
+  [16 * 1024, 1],
+  [16 * 1024 + 1, 2],
+  [32 * 1024, 2],
+])(
+  "share inline leases and bound re-encoding on remount at %i bytes",
+  async (size, encodes) => {
+    const thumbs = new Thumbs(1, 1, 16, 8);
+    const bytes = new Uint8Array(size);
+    bytes.set([137, 80, 78, 71]);
+    vi.mocked(invoke).mockResolvedValue(bytes.buffer);
+    const encode = vi.fn(() => "iVBORw==");
+    const original = Object.getOwnPropertyDescriptor(
+      Uint8Array.prototype,
+      "toBase64",
+    );
+    Object.defineProperty(Uint8Array.prototype, "toBase64", {
+      value: encode,
+      configurable: true,
+    });
+    try {
+      const urls: string[] = [];
+      const releases: (() => void)[] = [];
+      const mount = () =>
+        thumbs.load(20, 128, 1, (image) => {
+          urls.push(image!.acquire());
+          releases.push(() => image!.release());
+        });
+      mount();
+      mount();
+      await vi.waitFor(() => expect(urls).toHaveLength(2));
+      expect(urls).toEqual(Array(2).fill("data:image/png;base64,iVBORw=="));
+      expect(encode).toHaveBeenCalledTimes(1);
+      releases.forEach((release) => release());
+      mount();
+      expect(encode).toHaveBeenCalledTimes(encodes);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      releases[2]();
+    } finally {
+      thumbs.dispose();
+      if (original)
+        Object.defineProperty(Uint8Array.prototype, "toBase64", original);
+      else Reflect.deleteProperty(Uint8Array.prototype, "toBase64");
+    }
+  },
+);

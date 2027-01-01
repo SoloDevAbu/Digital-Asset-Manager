@@ -210,7 +210,7 @@ fn inspect(
 ) -> Result<()> {
     let mut db = database(root)?;
     let stop = cancel.clone();
-    db.progress_handler(4096, Some(move || stop.load(Ordering::Relaxed)));
+    db.progress_handler(4096, Some(move || stop.load(Ordering::Relaxed)))?;
     let tx = db.transaction()?;
     ensure!(intact(&tx)?, "Catalog integrity failed");
     if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
@@ -288,11 +288,18 @@ fn inspect(
     Ok(())
 }
 
-pub fn check(root: &Path, cancel: &Arc<AtomicBool>, progress: &dyn Fn(u64, u64)) -> Result<Report> {
+pub fn check(
+    root: &Path,
+    expected_id: &str,
+    cancel: &Arc<AtomicBool>,
+    progress: &dyn Fn(u64, u64),
+) -> Result<Report> {
     active(cancel)?;
     let mut report = Report::default();
-    if storage::folder(root).is_err() || !matches!(registry::identity(root), Ok(Some(_))) {
-        report.issues.push("Missing, invalid or unsupported library manifest. Recover the matching manifest or restore a verified backup.".into());
+    if storage::folder(root).is_err()
+        || !matches!(registry::identity(root), Ok(Some(id)) if id == expected_id)
+    {
+        report.issues.push("Missing, mismatched or unsupported library manifest. Recover the matching manifest or restore a verified backup.".into());
     }
     if inspect(root, cancel, progress, &mut report).is_err() {
         report.issues.push("Catalog integrity check incomplete or failed. Check storage and access. If the problem persists, preserve this folder and restore a verified backup separately.".into());
@@ -323,7 +330,7 @@ pub fn repair(
     // Keep the progress handler on a dedicated connection. A failed or
     // interrupted rebuild cannot leak a callback onto the active catalog.
     let mut db = database(&lib.root)?;
-    db.progress_handler(4096, Some(move || stop.load(Ordering::Relaxed)));
+    db.progress_handler(4096, Some(move || stop.load(Ordering::Relaxed)))?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     ensure!(
         intact(&tx)? && !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,

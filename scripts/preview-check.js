@@ -319,11 +319,20 @@ window.runPreviewCheck = async ({
             );
           const target = m.duration * 0.6;
           await mark("playing " + name);
+          const seeking = performance.now();
+          m.addEventListener(
+            "seeked",
+            () => {
+              log[name].seekedMs = elapsed(seeking);
+            },
+            { once: true },
+          );
           m.currentTime = target;
           log[name].seek = await until(
             () => !m.seeking && m.currentTime >= target + 0.04,
             4000,
           );
+          log[name].seekCheckMs = elapsed(seeking);
           if (large) {
             m.loop = true;
             await sleep(name === "Hour.mp3" ? 12000 : 5000);

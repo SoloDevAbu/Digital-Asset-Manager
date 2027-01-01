@@ -54,6 +54,7 @@
     "resources": [
       "IMPORT-NOTICES.txt",
       "COLLECT-NOTICES.txt",
+      "RUNTIME-NOTICES.txt",
       "AI-NOTICES.txt",
       "PREVIEW-NOTICES.txt"
     ]

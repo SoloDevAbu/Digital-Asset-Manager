@@ -13,7 +13,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64="0.23"
-rusqlite = { version = "0.37", features = ["bundled", "hooks", "functions", "backup"] }
+rusqlite = { version = "0.41", features = ["bundled", "hooks", "functions", "backup", "fallible_uint"] }
 rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "ico", "tiff"] }
 tempfile = "3"

@@ -76,8 +76,8 @@ impl Vault {
         let mut buffer = vec![0u8; 65536];
         let mut line = Vec::new();
         let mut sha = Sha256::new();
-        let db = archive_db(&data)?;
-        cancellable(&db, cancel, || {
+        let mut db = archive_db(&data)?;
+        cancellable(&mut db, cancel, |db| {
             db.execute_batch("CREATE TEMP TABLE proofs(key TEXT PRIMARY KEY,path TEXT,digest TEXT,bytes INTEGER) WITHOUT ROWID;")?;
             let tx = db.unchecked_transaction()?;
             let mut add = tx.prepare("INSERT INTO temp.proofs VALUES (?,?,?,?)")?;
@@ -162,27 +162,6 @@ impl Vault {
                 "Asset count mismatch"
             );
             check_proofs(&tx, cancel)?;
-            ensure!(
-                !tx.prepare(
-                    "SELECT 1 FROM managed m JOIN assets a ON a.id=m.asset
-                    JOIN temp.proofs p ON p.key=lower(a.path) WHERE a.bytes<>p.bytes LIMIT 1"
-                )?
-                .exists([])?,
-                "Managed file size differs from the catalog"
-            );
-            ensure!(
-                !tx.prepare("SELECT 1 FROM pending LIMIT 1")?.exists([])?,
-                "Unresolved operations in the recovery point"
-            );
-            ensure!(
-                !tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM assets a LEFT JOIN managed m ON a.id=m.asset
-                WHERE m.asset IS NULL AND (a.preview<0 OR a.path GLOB 'originals/??/*'))",
-                    [],
-                    |r| r.get::<_, bool>(0)
-                )?,
-                "Missing managed file reference"
-            );
             ensure!(tx.query_row("SELECT (SELECT count(*) FROM temp.proofs WHERE key GLOB 'originals/*')=(SELECT count(*) FROM managed)",[],|r|r.get::<_,bool>(0))?,"Unexpected original files");
             Ok(())
         })
@@ -195,10 +174,18 @@ impl Vault {
         cancel: &Arc<AtomicBool>,
         progress: &dyn Fn(u64, u64),
     ) -> Result<()> {
+        self.connected()?;
         let dir = self.path(id)?;
+        let key = registry::file_id(&dir)?;
         let h = self.header(&dir, id)?;
+        ensure!(
+            full || h.point.status != "damaged",
+            "Run Verify all to recheck a damaged backup"
+        );
         let result = self.inspect(&dir, &h, full, None, cancel, progress);
         check(cancel)?;
+        self.connected()?;
+        self.unchanged(id, &key)?;
         let status = if result.is_err() {
             "damaged"
         } else if full {
@@ -220,7 +207,9 @@ impl Vault {
         progress: &dyn Fn(u64, u64),
     ) -> Result<PathBuf> {
         check(cancel)?;
+        self.connected()?;
         let dir = self.path(id)?;
+        let key = registry::file_id(&dir)?;
         let h = self.header(&dir, id)?;
         library::valid_name(name)?;
         library::portable(name)?;
@@ -232,34 +221,22 @@ impl Vault {
             "Choose a new folder name"
         );
         preflight(h.point.bytes, fs2::available_space(&parent)?)?;
-        let stage = tempfile::Builder::new()
-            .prefix(".dam-copy-")
-            .tempdir_in(&parent)?;
+        let stage = Stage::new(&parent, ".dam-copy-")?;
         for sub in library::DIRS {
             fs::create_dir(stage.path().join(sub))?;
         }
         self.inspect(&dir, &h, true, Some(stage.path()), cancel, progress)?;
         registry::write_identity(stage.path(), &registry::new_id()?)?;
         {
-            let lib = library::open(stage.path())?;
-            cancellable(&lib.db, cancel, || integrity(&lib.db))?;
+            let mut lib = library::open(stage.path())?;
+            cancellable(&mut lib.db, cancel, integrity)?;
         }
-        for entry in walkdir::WalkDir::new(stage.path())
-            .contents_first(true)
-            .max_open(36)
-        {
-            check(cancel)?;
-            let entry = entry?;
-            if entry.file_type().is_dir() {
-                sync_dir(entry.path())?;
-            }
-        }
-        check(cancel)?;
-        publish(stage.path(), &target).context(
-            "Could not publish restored library. Choose a new name on compatible storage",
-        )?;
-        let _ = stage.keep();
-        sync_dir(&parent)?;
+        stage.sync(cancel)?;
+        self.connected()?;
+        self.unchanged(id, &key)?;
+        stage
+            .publish(&target)
+            .context("Could not confirm publication. Check the destination before retrying")?;
         Ok(target)
     }
 }

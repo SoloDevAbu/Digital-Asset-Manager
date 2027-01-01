@@ -224,6 +224,8 @@ jobs:
           test -n "${{ steps.frontend.outputs.digest }}"
           test "${{ steps.frontend.outputs.digest }}" = "${{ hashFiles('dist/**') }}"
       - run: pnpm tauri build --config .github/ci/prebuilt.json --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+      - name: Check production binary, renderer and bundled notices
+        run: node scripts/check-production.mjs src-tauri/target/${{ matrix.target }}/release
       - uses: actions/upload-artifact@v7
         with:
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}

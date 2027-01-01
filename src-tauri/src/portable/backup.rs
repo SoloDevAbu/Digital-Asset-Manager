@@ -34,6 +34,8 @@ pub(crate) struct Vault {
     pub root: PathBuf,
     pub source: String,
     pub id: String,
+    root_key: String,
+    lock_key: String,
     _lock: fs::File,
 }
 
@@ -71,14 +73,6 @@ struct Item {
     path: String,
     bytes: u64,
     digest: String,
-}
-
-fn sync_dir(root: &Path) -> Result<()> {
-    #[cfg(unix)]
-    fs::File::open(root)?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = root;
-    Ok(())
 }
 
 fn checked_dir(dir: &Path) -> Result<PathBuf> {
@@ -130,9 +124,7 @@ impl Vault {
         outside(&parent)?;
         let root = parent.join(format!("DAM Backup {source}"));
         if !root.try_exists()? {
-            let stage = tempfile::Builder::new()
-                .prefix(".dam-new-")
-                .tempdir_in(&parent)?;
+            let stage = Stage::new(&parent, ".dam-new-")?;
             let repo = Repository {
                 format: FORMAT.into(),
                 source: source.into(),
@@ -141,9 +133,7 @@ impl Vault {
             registry::publish(stage.path(), MARKER, &serde_json::to_vec(&repo)?)?;
             fs::File::create_new(stage.path().join("repository.lock"))?.sync_all()?;
             sync_dir(stage.path())?;
-            publish(stage.path(), &root)?;
-            let _ = stage.keep();
-            sync_dir(&parent)?;
+            stage.publish(&root)?;
         }
         let vault = Self::open(&root)?;
         ensure!(
@@ -157,6 +147,7 @@ impl Vault {
         let root = checked_dir(root)
             .context("Reconnect the backup drive or locate a recovery repository")?;
         outside(root.parent().context("Choose a backup repository folder")?)?;
+        let root_key = registry::file_id(&root)?;
         let repo: Repository = serde_json::from_slice(
             &registry::read(&root.join(MARKER), 4096)
                 .context("Choose the DAM Backup folder containing dam-repository.json")?,
@@ -169,22 +160,49 @@ impl Vault {
         );
         let lock = root.join("repository.lock");
         file(&lock)?;
+        let lock_key = registry::file_id(&lock)?;
         let lock = fs::File::open(lock)?;
         lock.try_lock()
             .context("Backup repository busy or locking unsupported")?;
-        Ok(Self {
+        let vault = Self {
+            root_key,
+            lock_key,
             root,
             source: repo.source,
             id: repo.id,
             _lock: lock,
-        })
+        };
+        vault.connected()?;
+        Ok(vault)
     }
+
+    // An exclusive lock belongs to an open file, not to a drive letter or
+    // mount point. Reject a replaced repository or lock before mutation.
+    fn connected(&self) -> Result<()> {
+        storage::folder(&self.root)?;
+        let lock = self.root.join("repository.lock");
+        file(&lock)?;
+        ensure!(
+            registry::file_id(&self.root)? == self.root_key
+                && registry::file_id(&lock)? == self.lock_key,
+            "Backup repository changed. Reconnect it and retry."
+        );
+        Ok(())
+    }
+
     fn path(&self, id: &str) -> Result<PathBuf> {
         ensure!(registry::valid_id(id), "Invalid recovery point");
         let path = self.root.join(id);
         storage::folder(&self.root)?;
         storage::folder(&path)?;
         Ok(path)
+    }
+    fn unchanged(&self, id: &str, key: &str) -> Result<()> {
+        ensure!(
+            registry::file_id(&self.path(id)?)? == key,
+            "Recovery point changed. Reopen the repository and verify again."
+        );
+        Ok(())
     }
     fn header(&self, path: &Path, id: &str) -> Result<Header> {
         file(&path.join(INVENTORY))?;
@@ -225,6 +243,7 @@ impl Vault {
     }
 
     pub fn list(&self) -> Result<Vec<Point>> {
+        self.connected()?;
         let mut points = Vec::new();
         for item in fs::read_dir(&self.root)? {
             let item = item?;
@@ -256,6 +275,7 @@ impl Vault {
     }
 
     pub fn pin(&self, id: &str) -> Result<()> {
+        self.connected()?;
         let path = self.path(id)?;
         let pin = path.join("pin");
         if self.header(&path, id)?.point.pinned {
@@ -274,6 +294,12 @@ impl Vault {
             return Ok(());
         }
         let points = self.list()?;
+        ensure!(
+            points
+                .first()
+                .is_some_and(|p| p.id == newest && p.status == "verified"),
+            "Retention requires the newest verified backup"
+        );
         let mut left = keep - 1;
         let mut victims = Vec::new();
         for p in points {
@@ -289,10 +315,12 @@ impl Vault {
         if victims.is_empty() {
             return Ok(());
         }
+        let survivor = registry::file_id(&self.path(newest)?)?;
         self.verify(newest, true, cancel, &|_, _| {})?;
         for id in victims {
             check(cancel)?;
             let dir = self.path(&id)?;
+            let victim = registry::file_id(&dir)?;
             let h = self.header(&dir, &id)?;
             if h.point.pinned || dir.join("pin").symlink_metadata().is_ok() {
                 continue;
@@ -320,9 +348,18 @@ impl Vault {
                 count == h.files + 4,
                 "Unrecognized files found. Retention stopped."
             );
+            check(cancel)?;
+            self.connected()?;
+            self.unchanged(newest, &survivor)?;
+            self.unchanged(&id, &victim)?;
             let retired = self.root.join(format!(".retired-{id}"));
             publish(&dir, &retired)?;
             sync_dir(&self.root)?;
+            storage::folder(&retired)?;
+            ensure!(
+                registry::file_id(&retired)? == victim,
+                "Retired directory changed. Retention stopped."
+            );
             fs::remove_dir_all(retired)?;
         }
         Ok(())

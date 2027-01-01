@@ -22,8 +22,14 @@ export type Source = {
   url: string;
 };
 export function useSource(session: number, a: Asset) {
-  const [source, set] = useState<Source | null>();
+  const [leaseState, update] = useState<{
+    session: number;
+    id: number;
+    source: Source | null;
+  }>();
   useLayoutEffect(() => {
+    const set = (source: Source | null) =>
+      update({ session, id: a.id, source });
     if (kind(a) === "other") {
       set(null);
       return;
@@ -31,7 +37,8 @@ export function useSource(session: number, a: Asset) {
     let alive = true;
     let lease: Source | undefined;
     const release = (s: Source) => {
-      if (s.token) void invoke("preview_close", { token: s.token });
+      if (s.token)
+        void invoke("preview_close", { token: s.token }).catch(() => {});
     };
     invoke<Source>("preview_open", { session, id: a.id })
       .then((s) => {
@@ -51,7 +58,9 @@ export function useSource(session: number, a: Asset) {
       if (lease) release(lease);
     };
   }, [session, a.id]);
-  return source;
+  return leaseState?.session === session && leaseState.id === a.id
+    ? leaseState.source
+    : undefined;
 }
 
 type Frame = { blob: Blob; ms: number };

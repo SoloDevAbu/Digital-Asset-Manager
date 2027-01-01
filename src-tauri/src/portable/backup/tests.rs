@@ -66,6 +66,73 @@ fn recover(vault: &Vault, id: &str, parent: &Path, name: &str) -> Result<Library
 }
 
 #[test]
+fn missing_legacy_preview_blocks_new_verified_point_and_relocation() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let base = tmp.path().canonicalize()?;
+    let (lib, _) = seed(&base)?;
+    let vault = vault_for(&base, &lib)?;
+    lib.db.execute(
+        "INSERT INTO assets(id,name,path,format,width,height,bytes,added,created,modified,trashed,preview)
+        VALUES(2,'Legacy.jpg','originals/Legacy.jpg','JPG',200,300,256,123,123,123,1,0)", [],
+    )?;
+    let legacy = lib.root.join("previews/0.jpg");
+    fs::write(&legacy, SECOND)?;
+    let good = save(&vault, &lib, false)?;
+    fs::remove_file(&legacy)?;
+    assert!(save(&vault, &lib, true).is_err());
+    assert!(crate::portable::copy(&lib, &base, "Move", true, &Arc::default(), |_, _| {}).is_err());
+    fs::write(&legacy, [])?;
+    assert!(save(&vault, &lib, false).is_err());
+    assert_eq!(vault.list()?.len(), 1);
+    let restored = recover(&vault, &good.id, &base, "Recovered")?;
+    assert_eq!(fs::read(restored.root.join("previews/0.jpg"))?, SECOND);
+    Ok(())
+}
+
+#[test]
+fn interrupted_verification_never_writes_to_an_unrelated_folder() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let base = tmp.path().canonicalize()?;
+    let (lib, _) = seed(&base)?;
+    let vault = vault_for(&base, &lib)?;
+    let point = save(&vault, &lib, false)?;
+    let path = vault.root.join(&point.id);
+    let detached = base.join("Detached");
+    let swap = |done, _| {
+        if done == 0 {
+            fs::rename(&path, &detached).unwrap();
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("check"), b"Keep").unwrap();
+        }
+    };
+    assert!(vault
+        .verify(&point.id, true, &Arc::default(), &swap)
+        .is_err());
+    assert_eq!(fs::read(path.join("check"))?, b"Keep");
+    assert_eq!(fs::read(detached.join("check"))?, b"verified");
+    Ok(())
+}
+
+// POSIX permits renaming a directory with an open, locked child.
+#[cfg(unix)]
+#[test]
+fn changed_repository_path_invalidates_lock() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let base = tmp.path().canonicalize()?;
+    let (lib, _) = seed(&base)?;
+    let vault = vault_for(&base, &lib)?;
+    let point = save(&vault, &lib, false)?;
+    let detached = base.join("Detached");
+    fs::rename(&vault.root, &detached)?;
+    fs::create_dir(&vault.root)?;
+    assert!(vault.list().is_err());
+    assert!(save(&vault, &lib, true).is_err());
+    assert_eq!(fs::read_dir(&vault.root)?.count(), 0);
+    assert!(detached.join(point.id).exists());
+    Ok(())
+}
+
+#[test]
 fn restore_without_source_recovers_wal_trash_and_relationships() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let disk = temp.path().join("Drive");
@@ -201,6 +268,9 @@ fn incremental_points_survive_deletions_and_retention() -> Result<()> {
     let previous = recover(&vault, &both.id, tmp.path(), "Middle")?;
     assert_eq!(previous.detail(1)?.stars, 4);
     assert_eq!(previous.info(1)?.counts["all"], 2);
+    // A stale task must never prune newer successful recovery points.
+    assert!(vault.retain(&both.id, 1, &Arc::default()).is_err());
+    assert!(data(&latest.id).exists());
     vault.retain(&latest.id, 1, &Arc::default())?;
     assert!(data(&full.id).exists());
     assert!(!data(&both.id).exists());
@@ -308,6 +378,10 @@ fn reject_malformed_missing_replaced_and_linked_backup_files() -> Result<()> {
     data[0] ^= 1;
     fs::write(&copy, &data)?;
     bad();
+    // Quick verification cannot detect this same-length change and must
+    // not downgrade the result of a previous complete integrity check.
+    assert!(verify(false).is_err());
+    assert_eq!(vault.list()?[0].status, "damaged");
     fs::copy(&original, &copy)?;
     for file in [
         "snapshot.json",

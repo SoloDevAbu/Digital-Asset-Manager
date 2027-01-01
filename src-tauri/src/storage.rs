@@ -101,20 +101,27 @@ pub fn staging(root: &Path) -> Result<PathBuf> {
 }
 pub fn cleanup(root: &Path, db: &Connection) -> Result<()> {
     // Only interrupted writes or committed purges can leave an unowned key.
-    let mut stmt=db.prepare("SELECT digest,ext FROM pending WHERE NOT EXISTS(SELECT 1 FROM managed WHERE managed.digest=pending.digest)")?;
-    let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (hash, ext) in rows {
-        let p = target(root, &hash, &ext, false)?;
-        if p.try_exists()? {
-            verify(&p, &hash)?;
-            fs::remove_file(p)?;
+    let mut stmt=db.prepare("SELECT digest,ext FROM pending WHERE NOT EXISTS(SELECT 1 FROM managed WHERE managed.digest=pending.digest) LIMIT 64")?;
+    // Bound recovery after many interrupted publications. Finalize the
+    // cursor before changing its table and retain failed rows for retry.
+    loop {
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if rows.is_empty() {
+            break;
         }
-        db.execute(
-            "DELETE FROM pending WHERE digest=? AND ext=?",
-            params![hash, ext],
-        )?;
+        for (hash, ext) in rows {
+            let p = target(root, &hash, &ext, false)?;
+            if p.try_exists()? {
+                verify(&p, &hash)?;
+                fs::remove_file(p)?;
+            }
+            db.execute(
+                "DELETE FROM pending WHERE digest=? AND ext=?",
+                params![hash, ext],
+            )?;
+        }
     }
     Ok(())
 }
@@ -130,6 +137,7 @@ pub fn recover(root: &Path, db: &Connection) -> Result<()> {
                 && name.starts_with("dam-")
                 && name.ends_with(".part")
                 && name.len() == 25
+                && name.as_bytes()[4..20].iter().all(u8::is_ascii_alphanumeric)
             {
                 fs::remove_file(e.path())?;
             }

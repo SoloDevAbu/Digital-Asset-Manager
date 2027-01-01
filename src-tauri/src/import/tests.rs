@@ -136,6 +136,12 @@ fn recovery_space_and_unavailable_files() -> Result<()> {
     fs::write(&temp, b"copy")?;
     let keep = stage.join("manual.txt");
     fs::write(&keep, b"user")?;
+    let unrelated = stage.join("dam-12345678-1234567.part");
+    fs::write(&unrelated, b"manual")?;
+    for n in 0..130 {
+        lib.db
+            .execute("INSERT INTO pending VALUES(?,'jpg')", [format!("{n:064x}")])?;
+    }
     let mut h = sha2::Sha256::default();
     use sha2::Digest;
     h.update(PHOTO);
@@ -147,7 +153,15 @@ fn recovery_space_and_unavailable_files() -> Result<()> {
     let root = lib.root.clone();
     assert!(library::open(&root).is_err());
     drop(lib);
-    let _reopen = library::open(&root)?;
+    let reopened = library::open(&root)?;
+    assert_eq!(
+        reopened
+            .db
+            .query_row("SELECT count(*) FROM pending", [], |row| row
+                .get::<_, i64>(0))?,
+        0
+    );
+    assert_eq!(fs::read(unrelated)?, b"manual");
     assert!(!temp.exists() && !dest.exists() && keep.exists());
     Ok(())
 }

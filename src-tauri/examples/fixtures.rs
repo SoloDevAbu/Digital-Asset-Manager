@@ -525,7 +525,7 @@ fn discovery_profile(target: &Path, n: usize) -> Result<()> {
     assert_eq!(ids.len(), p.total);
     assert_eq!(last.items[0].id, *ids.last().unwrap());
     println!("select-all {} {:?}", ids.len(), start.elapsed());
-    lib.db.progress_handler(1000, Some(|| true));
+    lib.db.progress_handler(1000, Some(|| true))?;
     let err = lib.page(
         Query {
             text: "size:>1".into(),
@@ -534,7 +534,7 @@ fn discovery_profile(target: &Path, n: usize) -> Result<()> {
         0,
         80,
     );
-    lib.db.progress_handler(0, None::<fn() -> bool>);
+    lib.db.progress_handler(0, None::<fn() -> bool>)?;
     assert!(err.is_err());
     let start = Instant::now();
     let tx = lib.db.transaction()?;

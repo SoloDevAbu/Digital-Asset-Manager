@@ -91,7 +91,7 @@ fn measurement_and_cleanup_never_clear_legacy_previews_or_unowned_files() -> Res
     fs::write(&other, b"Keep!")?;
     lib.store_thumb(1, 160, "v", ORIGINAL, true, 1 << 24)?;
     let signal = Arc::new(AtomicBool::new(false));
-    let sizes = measure(&lib, &signal, |_, _| {})?;
+    let sizes = measure(&mut lib, &signal, |_, _| {})?;
     assert!(sizes.ai > 0 && sizes.database > 0);
     assert_eq!(sizes.originals, ORIGINAL.len() as u64);
     assert_eq!(sizes.trash, 0);
@@ -101,7 +101,7 @@ fn measurement_and_cleanup_never_clear_legacy_previews_or_unowned_files() -> Res
     lib.db
         .execute("UPDATE assets SET trashed=1 WHERE id=1", [])?;
     clean(&mut lib, &signal, |_, _| {})?;
-    let refreshed = measure(&lib, &signal, |_, _| {})?;
+    let refreshed = measure(&mut lib, &signal, |_, _| {})?;
     assert_eq!(refreshed.thumbnails, 5);
     assert_eq!(refreshed.trash, sizes.originals);
     assert_eq!(refreshed.originals, 0);
@@ -194,5 +194,26 @@ fn destination_space_collision_and_safety_guards() -> Result<()> {
         .contains("integrity"));
     assert!(!temp.path().join("Orphan").exists());
     assert_eq!(fs::read(&path)?, ORIGINAL);
+    Ok(())
+}
+
+#[test]
+fn abandoned_stage_never_publishes_or_cleans_a_replacement() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let stage = Stage::new(tmp.path(), ".dam-copy-")?;
+    let path = stage.path().to_owned();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(path.metadata()?.permissions().mode() & 0o077, 0);
+    }
+    fs::rename(&path, tmp.path().join("Interrupted"))?;
+    fs::create_dir(&path)?;
+    let unrelated = path.join("Other.txt");
+    fs::write(&unrelated, b"Keep")?;
+    let dest = tmp.path().join("Published");
+    assert!(stage.publish(&dest).is_err());
+    assert!(!dest.exists());
+    assert_eq!(fs::read(unrelated)?, b"Keep");
     Ok(())
 }

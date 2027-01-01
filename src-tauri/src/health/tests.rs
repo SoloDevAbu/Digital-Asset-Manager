@@ -20,7 +20,12 @@ fn seeded(parent: &Path) -> Result<(Library, PathBuf)> {
     Ok((lib, path))
 }
 fn inspect_lib(lib: &Library) -> Result<Report> {
-    check(&lib.root, &Arc::default(), &|_, _| {})
+    check(
+        &lib.root,
+        &registry::identity(&lib.root)?.unwrap(),
+        &Arc::default(),
+        &|_, _| {},
+    )
 }
 
 #[test]
@@ -87,7 +92,13 @@ fn cancelled_probe_and_rebuild_never_commit_partial_results() -> Result<()> {
     let (mut lib, path) = seeded(tmp.path())?;
     let stop = Arc::new(AtomicBool::new(false));
     let cancel = |_, _| stop.store(true, Ordering::Relaxed);
-    assert!(check(&lib.root, &stop, &cancel).is_err());
+    assert!(check(
+        &lib.root,
+        &registry::identity(&lib.root)?.unwrap(),
+        &stop,
+        &cancel
+    )
+    .is_err());
     stop.store(false, Ordering::Relaxed);
     let revision = lib.revision;
     let db_revision =
@@ -131,8 +142,9 @@ fn reports_broken_references_incomplete_import_and_sparse_indexes() -> Result<()
     assert!(repair(&mut lib, "search", &Arc::default(), &|_, _| {}).is_err());
     assert_eq!(fs::read(&path)?, PHOTO);
     assert!(lib.db.prepare("SELECT 1 FROM pending")?.exists([])?);
+    let id = registry::identity(&lib.root)?.unwrap();
     fs::write(lib.root.join("library.json"), b"not a manifest")?;
-    assert!(inspect_lib(&lib)?
+    assert!(check(&lib.root, &id, &Arc::default(), &|_, _| {})?
         .issues
         .iter()
         .any(|m| m.contains("manifest")));
@@ -154,7 +166,12 @@ fn unsafe_original_paths_are_never_followed_and_broken_databases_fail_closed() -
     let root = lib.root.clone();
     drop(lib);
     fs::write(root.join("database/catalog.sqlite"), b"corrupt catalog")?;
-    let report = check(&root, &Arc::default(), &|_, _| {})?;
+    let report = check(
+        &root,
+        &registry::identity(&root)?.unwrap(),
+        &Arc::default(),
+        &|_, _| {},
+    )?;
     assert!(report.issues.iter().any(|m| m.contains("integrity")));
     assert_eq!(fs::read(path)?, PHOTO);
     assert_eq!(

@@ -140,13 +140,13 @@ async fn page(
                 lib.db.execute_batch("PRAGMA mmap_size=1073741824")?;
             }
             lib.db
-                .progress_handler(1000, Some(move || latest.load(SeqCst) != request));
+                .progress_handler(1000, Some(move || latest.load(SeqCst) != request))?;
             // Counts, positions and metadata must share one WAL snapshot.
             let result = (|| {
                 lib.db.execute_batch("BEGIN DEFERRED")?;
                 lib.page_at(query, start, limit, snapshot)
             })();
-            lib.db.progress_handler(0, None::<fn() -> bool>);
+            lib.db.progress_handler(0, None::<fn() -> bool>)?;
             if !lib.db.is_autocommit() {
                 lib.db.execute_batch("ROLLBACK")?;
             }
