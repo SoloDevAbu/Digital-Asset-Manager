@@ -68,3 +68,7 @@ Run the [Phase 9.1 controls](phase-nine-one-performance.md) for fresh versus reu
 See [workflow decisions and transition plan](ci.md). Keep development public through the first production release. Only change visibility, allowances or publication settings with explicit owner approval.
 
 For collection changes also run the [MV3, host and watcher checks](integrations.md#build-and-verify). Keep extension testing isolated from personal browser profiles.
+
+### Production audit
+
+See [production readiness](production-readiness.md) and [distribution inputs](distribution-audit.md). Run `pnpm audit`, `cargo audit -f src-tauri/Cargo.lock`, `cargo audit -f connector/Cargo.lock` with current advisory data, and `python scripts/distribution-audit.py --check` with the reviewed three-target dependency cache. After the uninstrumented package build, run `node scripts/check-production.mjs src-tauri/target/release` (insert the target triple before release when cross-targeting). CI checks the exact renderer and executable on each desktop job before upload. Retain the independent download and binary comparison.

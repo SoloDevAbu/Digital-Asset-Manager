@@ -45,3 +45,18 @@ time ffmpeg -nostdin -v error -ss 10.5 -i ../Large/Cinema2160.mp4 -frames:v 2 -f
 ## Fixture geometry
 
 Both generated MP4s contain 336 frames of 24 fps H.264 Constrained Baseline video with no audio. Their duration is 14 seconds. The only sync samples are at 0 and 10.416667 seconds. The first presentation timestamp at or beyond the 8.44-second threshold is 8.458333 s. Counting from the preceding sync sample gives 204 coded frames, totaling 54,452,933 bytes for 3840 × 2160 and 12,974,531 for 1920 × 1080. The 10.5-second diagnostic reaches 10.541667 s just four frames and 1,191,574 bytes into the second 4K group. Packet counts alone cannot show which frames the decoder processed.
+
+## Phase 15.3 decoder control
+
+On Linux x64, WebKitGTK 2.52.6 under Xvfb, four CPUs and the unmodified 14 s H.264 fixture, the bare WebView gave the following results. Each timing starts at the seek request. The original gate still requires playback to advance by 40 ms within four seconds.
+
+| Control | Target | seeked ms | Playback advanced ms | Result |
+| --- | ---: | ---: | ---: | --- |
+| 1080p default | 8.4 s | 1,902 | 1,930 | Pass |
+| 2160p default | 8.4 s | 4,732 / 4,637 | 4,790 / 4,685 | Fail twice |
+| 2160p near keyframe | 10.5 s | 162 | 164 | Diagnostic only |
+| 2160p isolated libav plugin | 8.4 s | 2,349 / 2,207 | 2,399 / 2,272 | Pass twice |
+
+Separate GStreamer element-factory traces identified openh264dec by default and avdec_h264 in the comparison. The latter used Debian gstreamer1.0-libav 1.26.2-1+deb13u1 verified against the package index, extracted in disposable storage with a private GST_PLUGIN_PATH and GST_REGISTRY. No system change or distribution of this plugin is required. FFmpeg took 1.164 s versus 0.199 s for two output frames at the distant and nearby targets. Different pipelines and output costs make those times diagnostic only.
+
+This reproduces the miss without IPC, Tauri, React, media leases or AI. The distance from the preceding keyframe and the software decoder both matter. It does not establish how quickly a GPU-backed WebView, WebView2 or WKWebView will seek. Do not seek to a different frame, substitute a smaller clip, install a codec automatically or grant a deadline exception. The instrumented desktop probe now records the seeked event and elapsed time at the existing pass/fail check independently.
