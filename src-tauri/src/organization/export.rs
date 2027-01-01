@@ -19,7 +19,8 @@ pub(crate) fn destination(path: &Path, root: &Path) -> Result<PathBuf> {
     );
     for p in dir.ancestors() {
         ensure!(
-            !p.join("library.json").try_exists()?
+            !p.join(storage::BACKUP_MARKER).try_exists()?
+                && !p.join("library.json").try_exists()?
                 && !p.join("database/catalog.sqlite").try_exists()?,
             "Cannot export inside a library"
         );
@@ -41,6 +42,7 @@ fn subfolder(db: &Connection, base: &Path, id: i64) -> Result<PathBuf> {
         storage::folder(&path)?;
         ensure!(
             path.canonicalize()?.starts_with(base)
+                && !path.join(storage::BACKUP_MARKER).try_exists()?
                 && !path.join("library.json").try_exists()?
                 && !path.join("database/catalog.sqlite").try_exists()?,
             "Unsafe folder"

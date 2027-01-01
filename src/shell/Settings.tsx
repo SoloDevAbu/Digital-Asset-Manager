@@ -5,6 +5,7 @@ import { OrganizationContext } from "../organization/store";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import {
   Settings2,
+  ShieldCheck,
   Sun,
   Palette,
   Database,
@@ -207,6 +208,14 @@ export function Settings({
               {t}
             </Icon>
           ))}
+          <Icon
+            label="Backup & Recovery"
+            icon={ShieldCheck}
+            disabled={!isTauri()}
+            onClick={() => setTab("backup")}
+          >
+            Backup &amp; Recovery
+          </Icon>
           {lib && (
             <Icon
               label="Local AI"

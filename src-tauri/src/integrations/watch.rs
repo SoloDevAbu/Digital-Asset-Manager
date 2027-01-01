@@ -86,6 +86,7 @@ fn safe(path: &Path, r: &Rule) -> bool {
             .take_while(|p| p.starts_with(&r.dir))
             .all(|p| {
                 !storage::linked(p)
+                    && !p.join(storage::BACKUP_MARKER).exists()
                     && !p.join("library.json").exists()
                     && !p.join("database/catalog.sqlite").exists()
                     && p.file_name().is_none_or(|v| {

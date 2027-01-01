@@ -1462,6 +1462,15 @@
       await wait(".lm-bar");
       if (document.querySelectorAll(".lm-usage").length !== 7)
         throw Error("Incomplete storage breakdown");
+      // The native-smoke picker is confined to the disposable settings
+      // directory. Exercise the real snapshot, registration and restore.
+      await clickText(".lm-backup", "Backup & Recovery");
+      await clickText(".backup button:not(:disabled)", "Choose destination…");
+      await clickText(".backup-create:not(:disabled)", "Back up now");
+      await wait('.backup-list [data-status="verified"]');
+      await clickText(".backup button:not(:disabled)", "Restore…");
+      await clickText(".backup-restore button:not(:disabled)", "Choose restore location…");
+      await wait(".backup .bu-note button.secondary");
       // Let WebKit finish pending blob loads before tearing down the webview.
       await wait("footer .ready");
       await Promise.all([...document.images].map((img) => img.decode()));

@@ -28,7 +28,7 @@ pub fn new_id() -> Result<String> {
     Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 32
         && id
             .bytes()
@@ -36,7 +36,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 // The length check also applies to files that grow between stat and read.
-fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
+pub(crate) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     ensure!(
         !storage::linked(path) && path.symlink_metadata()?.is_file(),
         "Expected a regular, unlinked file"
@@ -49,7 +49,7 @@ fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn publish(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn publish(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     let dest = dir.join(name);
     ensure!(!storage::linked(&dest), "Linked settings are unsupported");
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
@@ -81,8 +81,10 @@ fn present_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, 
 
 impl Manifest {
     fn parse(root: &Path) -> Result<Self> {
-        let m: Self = serde_json::from_slice(&read(&root.join(MANIFEST), 4095)?)
-            .context("Invalid library manifest")?;
+        Self::decode(&read(&root.join(MANIFEST), 4095)?)
+    }
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        let m: Self = serde_json::from_slice(bytes).context("Invalid library manifest")?;
         ensure!(
             m.id.as_deref().is_none_or(valid_id),
             "Invalid library identifier"
@@ -93,6 +95,12 @@ impl Manifest {
     fn supported(&self) -> bool {
         self.format == "digital-asset-manager" && self.version == 1
     }
+}
+
+pub(crate) fn backup_identity(bytes: &[u8]) -> Result<String> {
+    let m = Manifest::decode(bytes)?;
+    ensure!(m.supported(), "Unsupported source manifest");
+    m.id.context("Missing source ID")
 }
 
 pub fn identity(root: &Path) -> Result<Option<String>> {
@@ -161,11 +169,18 @@ fn cached() -> String {
     "cached".into()
 }
 
-pub fn attached(entry: &Entry) -> Result<()> {
+pub(crate) fn same_binding(entry: &Entry) -> Result<()> {
     ensure!(
-        !storage::linked(&entry.path)
-            && binding(&entry.path)? == entry.binding
-            && identity(&entry.path)?.as_ref() == Some(&entry.id),
+        !storage::linked(&entry.path) && binding(&entry.path)? == entry.binding,
+        "Library disconnected or changed. Reopen it before continuing."
+    );
+    Ok(())
+}
+
+pub fn attached(entry: &Entry) -> Result<()> {
+    same_binding(entry)?;
+    ensure!(
+        identity(&entry.path)?.as_ref() == Some(&entry.id),
         "Library disconnected or changed. Reopen it before continuing."
     );
     Ok(())
@@ -434,13 +449,13 @@ fn binding(root: &Path) -> Result<String> {
 }
 
 #[cfg(unix)]
-fn file_id(path: &Path) -> Result<String> {
+pub(crate) fn file_id(path: &Path) -> Result<String> {
     use std::os::unix::fs::MetadataExt;
     let stat = path.metadata()?;
     Ok(format!("{}:{}", stat.dev(), stat.ino()))
 }
 #[cfg(windows)]
-fn file_id(path: &Path) -> Result<String> {
+pub(crate) fn file_id(path: &Path) -> Result<String> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,

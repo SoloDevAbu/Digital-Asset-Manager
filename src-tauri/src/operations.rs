@@ -59,9 +59,25 @@ impl Drop for Lease<'_> {
     }
 }
 pub(crate) fn reserve(s: &State, session: u64, ctrl: Arc<Control>) -> Result<(PathBuf, Lease<'_>)> {
+    reserve_inner(s, session, ctrl, true)
+}
+pub(crate) fn inspection(s: &State, session: u64) -> Result<(PathBuf, Lease<'_>)> {
+    reserve_inner(s, session, Arc::default(), false)
+}
+fn reserve_inner(
+    s: &State,
+    session: u64,
+    ctrl: Arc<Control>,
+    require_identity: bool,
+) -> Result<(PathBuf, Lease<'_>)> {
     s.with(session, |lib| {
-        if let Some(entry) = &lib.manager {
-            crate::registry::attached(entry)?;
+        if let Some(entry) = lib.manager.as_ref() {
+            if require_identity {
+                crate::registry::attached(entry)?;
+            } else {
+                // Inspect damaged manifests only on the registered volume and catalog.
+                crate::registry::same_binding(entry)?;
+            }
         }
         ensure!(!s.organizing.load(SeqCst), "Finish the current edit first");
         let mut lock = s.task.lock().unwrap();

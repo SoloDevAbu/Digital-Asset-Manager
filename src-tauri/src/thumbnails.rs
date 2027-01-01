@@ -4,7 +4,7 @@ use anyhow::{ensure, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{fs, io::Write, path::Path, time::UNIX_EPOCH};
 
-fn cache_file(root: &Path, key: i64, edge: u32) -> std::path::PathBuf {
+pub(crate) fn cache_file(root: &Path, key: i64, edge: u32) -> std::path::PathBuf {
     if key < 0 {
         root.join(format!("thumbnails/dam-v2-{key}-{edge}.bin"))
     } else {

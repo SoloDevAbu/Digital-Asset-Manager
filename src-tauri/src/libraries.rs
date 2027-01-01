@@ -22,12 +22,14 @@ use std::{
 use tauri::Manager as _;
 use tauri::{ipc::Channel, AppHandle};
 
+pub(crate) mod backup;
 #[cfg(test)]
 mod tests;
 
 #[derive(Default)]
 pub struct Manager {
     gate: Mutex<()>,
+    recovery: Mutex<Option<(u64, PathBuf, String)>>,
     transfer: Mutex<Option<(u64, Arc<AtomicBool>)>>,
     #[cfg(any(feature = "native-smoke", feature = "bench-ui"))]
     sandbox: std::sync::OnceLock<tempfile::TempDir>,
@@ -125,6 +127,7 @@ fn summarize(reg: &mut Registry, lib: &Library) -> Result<()> {
 
 fn install(s: &State, active: &mut Option<Library>, next: Option<Library>, session: u64) {
     s.session.store(session, SeqCst);
+    s.libraries.recovery.lock().unwrap().take();
     s.ai.reset();
     s.viewer.clear();
     s.inspector.clear();

@@ -2,6 +2,8 @@
 
 Choose **Manage libraries** from the sidebar library selector, **Library** menu or **Settings**. Pin or customize libraries, set a startup choice, inspect storage, or copy and relocate a library. Only one library is active at a time. See [portable storage, permissions and recovery](docs/portable-storage.md) before moving a library to an external drive.
 
+Protect the active library with **Settings → Backup & Recovery**. Create verified full or incremental recovery points on a separate drive. If the original is unavailable, open backups from the welcome screen and restore into a new folder. See [backup plans, library health and disaster recovery](docs/backup-recovery.md).
+
 Open **Settings → Local AI** for optional offline semantic search, visual matches, tag suggestions and English OCR. See [installation, privacy and controls](docs/local-ai.md). All other features work without models.
 
 Open **External integrations** beside Import to connect a browser, import from the clipboard or watch a folder. Drag copies out using the selection grip. See [development packages, setup and privacy](docs/integrations.md).

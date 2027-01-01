@@ -39,6 +39,8 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml --bin digital
 
 Use a graphical session or headless Linux runner with D-Bus, WebKit media temp access and sufficient timeout. Keep the native smoke, media release probe and uninstrumented production builds distinct. Review actual codec results, traces, security and dependency diagnostics. Require fresh independent CI evidence on Windows x64, macOS ARM64 and Linux x64 for product and infrastructure changes, including installer download, byte comparison and DMG verification. Never distribute smoke or benchmark binaries.
 
+For [backup and recovery](backup-recovery.md), run `pnpm test:rust backup`, `pnpm test:rust health`, the backup session tests and `tests/backup.spec.ts` during development. The native test takes and restores a disposable recovery point. For CPU and peak RSS, prefix the serial release command above with `python scripts/measure-backup.py` (psutil, 50 ms samples). This runs the same suite once. Report synthetic 100K and 500K catalog scale separately from the 132 generated JPEG originals, extra managed import, logical payload and new bytes. Page latency measures backend 80-row requests during backup. It excludes UI rendering.
+
 ### Performance
 
 For collection changes, run the [isolated extension, clipboard, watched folder and concurrent release probes](integrations.md#build-and-verify).

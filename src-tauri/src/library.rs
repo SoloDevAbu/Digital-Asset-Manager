@@ -134,7 +134,9 @@ pub fn create(parent: &Path, name: &str) -> Result<Library> {
     portable(name)?;
     for dir in parent.canonicalize()?.ancestors() {
         ensure!(
-            !dir.join("library.json").try_exists()? && !dir.join(DB).try_exists()?,
+            !dir.join("library.json").try_exists()?
+                && !dir.join(DB).try_exists()?
+                && !dir.join(crate::storage::BACKUP_MARKER).try_exists()?,
             "Choose a location outside existing libraries"
         );
     }
