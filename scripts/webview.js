@@ -51,6 +51,42 @@
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
     );
   }
+  const clickText = async (selector, text) => {
+    // A fieldset disables its descendants without setting button.disabled.
+    const until = performance.now() + 10000;
+    while (performance.now() < until) {
+      const button = [...document.querySelectorAll(selector)].find(
+        (el) => el.textContent.trim() === text && !el.matches(":disabled"),
+      );
+      if (button) {
+        button.click();
+        return;
+      }
+      await frame();
+    }
+    throw Error("Missing manager action " + text);
+  };
+  // Only the instrumented build supplies the sandboxed picker. A separate
+  // launch tests reopening the managed originals left by the main smoke.
+  async function recoveryCheck() {
+    find('[aria-label="Settings"]').click();
+    await clickText('[role="dialog"] button', "Manage libraries");
+    await wait(".lm-rail .lm-open");
+    await clickText(".lm-backup", "Backup & Recovery");
+    await clickText(".backup button:not(:disabled)", "Choose destination…");
+    await clickText(".backup-create:not(:disabled)", "Back up now");
+    await mark("backup-start");
+    await wait('.backup-list [data-status="verified"]');
+    await clickText(".backup button:not(:disabled)", "Restore…");
+    await clickText(
+      ".backup-restore button:not(:disabled)",
+      "Choose restore location…",
+    );
+    await mark("restore-start");
+    await wait(".backup .bu-note button.secondary");
+    await ready();
+    await send("verified backup and restored registration");
+  }
   async function organizationCheck() {
     const input = await wait('[aria-label="Add tags"]');
     enter(input, "Sunlit, Summer");
@@ -1335,6 +1371,10 @@
       await typography(window.previewMode === "type-soak");
       return;
     }
+    if (window.previewMode === "recovery") {
+      await recoveryCheck();
+      return;
+    }
     if (window.runPreviewCheck) {
       await window.runPreviewCheck({
         mark,
@@ -1442,35 +1482,12 @@
       await wait('[role="dialog"]');
       // Exercise the real lazy manager, registry, progress channel and storage
       // worker on a disposable catalog on all three native platforms.
-      const clickText = async (selector, text) => {
-        const until = performance.now() + 10000;
-        while (performance.now() < until) {
-          const button = [...document.querySelectorAll(selector)].find(
-            (el) => el.textContent.trim() === text && !el.disabled,
-          );
-          if (button) {
-            button.click();
-            return;
-          }
-          await frame();
-        }
-        throw Error("Missing manager action " + text);
-      };
       await clickText('[role="dialog"] button', "Manage libraries");
       await clickText(".lm-tabs button", "Storage");
       await clickText(".lm-body button", "Calculate usage");
       await wait(".lm-bar");
       if (document.querySelectorAll(".lm-usage").length !== 7)
         throw Error("Incomplete storage breakdown");
-      // The native-smoke picker is confined to the disposable settings
-      // directory. Exercise the real snapshot, registration and restore.
-      await clickText(".lm-backup", "Backup & Recovery");
-      await clickText(".backup button:not(:disabled)", "Choose destination…");
-      await clickText(".backup-create:not(:disabled)", "Back up now");
-      await wait('.backup-list [data-status="verified"]');
-      await clickText(".backup button:not(:disabled)", "Restore…");
-      await clickText(".backup-restore button:not(:disabled)", "Choose restore location…");
-      await wait(".backup .bu-note button.secondary");
       // Let WebKit finish pending blob loads before tearing down the webview.
       await wait("footer .ready");
       await Promise.all([...document.images].map((img) => img.decode()));
