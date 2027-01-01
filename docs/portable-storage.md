@@ -53,7 +53,7 @@ The SQLite online backup feature is part of rusqlite (MIT) and bundled SQLite (p
 
 ## Implementation and regression checks
 
-The SQLite backup feature uses existing rusqlite and bundled SQLite. Exclusive publication uses rustix 1.1.6 on macOS and Linux, and windows-sys 0.61.2 on Windows. Both were already locked transitive dependencies. MIT terms allow commercial redistribution with notices. Ship the bundled COLLECT-NOTICES.txt including the copyright and license texts.
+See [Backup & Recovery](backup-recovery.md) for offline schedules, verification and restoring a separate library when the original drive is unavailable.
 
 The release suite in [development](development.md) includes the 10/50/100-entry registry profile, 40 alternating switches of 100K and 500K synthetic catalogs and a 500K-row verified transfer with one managed 128 MiB payload. The switching test checks delayed requests after session rotation. Unit tests exercise missing drives, tampering, insufficient space, interrupted transfer, rollback, locking and permission isolation.
 

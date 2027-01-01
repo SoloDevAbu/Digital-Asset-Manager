@@ -23,6 +23,7 @@ use std::{
     time::Instant,
 };
 
+pub(crate) mod backup;
 #[cfg(test)]
 mod tests;
 
@@ -48,12 +49,16 @@ impl<'a> Meter<'a> {
             total: 0,
         }
     }
-    fn advance(&mut self, n: u64) -> Result<()> {
-        self.done = self.done.checked_add(n).context("Library too large")?;
+    fn tick(&mut self, n: u64) {
+        self.done = self.done.saturating_add(n);
         if self.last.elapsed().as_millis() >= 100 {
             (self.send)(self.done, self.total);
             self.last = Instant::now();
         }
+    }
+    fn advance(&mut self, n: u64) -> Result<()> {
+        ensure!(self.done.checked_add(n).is_some(), "Library too large");
+        self.tick(n);
         check(self.cancel)
     }
 }
@@ -194,13 +199,13 @@ fn preflight(needed: u64, available: u64) -> Result<()> {
     export::room(needed.saturating_add(16 << 20), available)
 }
 
-fn snapshot(lib: &Library, stage: &Path, meter: &mut Meter) -> Result<()> {
+fn snapshot(db: &Connection, stage: &Path, meter: &mut Meter) -> Result<()> {
     fs::create_dir(stage.join("database"))?;
     fs::File::create_new(stage.join(DB))?;
     let mut out = Connection::open(stage.join(DB))?;
     // Pin the WAL snapshot across incremental backup steps, even if another
     // indexer commits to the source between steps. No raw sidecar copies.
-    let read = lib.db.unchecked_transaction()?;
+    let read = db.unchecked_transaction()?;
     let page_size: u64 = read.query_row("PRAGMA page_size", [], |r| r.get(0))?;
     let pages: u64 = read.query_row("PRAGMA page_count", [], |r| r.get(0))?;
     meter.total = meter
@@ -229,6 +234,30 @@ fn snapshot(lib: &Library, stage: &Path, meter: &mut Meter) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub(crate) fn digest(
+    path: &Path,
+    cancel: &AtomicBool,
+    mut advance: impl FnMut(u64),
+) -> Result<String> {
+    ensure!(
+        !storage::linked(path) && path.symlink_metadata()?.is_file(),
+        "Expected a regular file"
+    );
+    let mut input = fs::File::open(path)?;
+    let mut buffer = vec![0u8; 65536];
+    let mut hash = Sha256::new();
+    loop {
+        check(cancel)?;
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+        advance(n as u64);
+    }
+    Ok(storage::hex(hash))
 }
 
 fn transfer(
@@ -320,13 +349,18 @@ fn payload(lib: &Library, stage: &Path, db: &Connection, meter: &mut Meter) -> R
             .context("Cannot verify file list. Check free space and case conflicts")?;
         Ok(())
     })?;
+    check_proofs(&tx, meter.cancel)
+}
+
+// The same join protects transfers and backup inventories, including Trash.
+fn check_proofs(tx: &Connection, cancel: &AtomicBool) -> Result<()> {
     let mut assets = tx.prepare(
         "SELECT m.digest,m.ext,a.path,v.path,v.digest FROM managed m
         JOIN assets a ON a.id=m.asset LEFT JOIN temp.proofs v ON v.key=lower(a.path)",
     )?;
     let mut rows = assets.query([])?;
     while let Some(r) = rows.next()? {
-        check(meter.cancel)?;
+        check(cancel)?;
         let digest: String = r.get(0)?;
         let path = storage::relative(&digest, &r.get::<_, String>(1)?)?;
         ensure!(
@@ -336,7 +370,6 @@ fn payload(lib: &Library, stage: &Path, db: &Connection, meter: &mut Meter) -> R
             "Missing or modified managed original"
         );
     }
-    // Dropping the read transaction also discards the temporary inventory.
     Ok(())
 }
 
@@ -415,27 +448,13 @@ pub fn copy(
         builder.permissions(fs::Permissions::from_mode(0o700));
     }
     let stage = builder.prefix(".dam-copy-").tempdir_in(&parent)?;
-    snapshot(lib, stage.path(), &mut meter)?;
+    snapshot(&lib.db, stage.path(), &mut meter)?;
     progress(meter.done, meter.total);
     check(cancel)?;
     {
         let db = library::writer(stage.path())?;
         cancellable(&db, cancel, || {
-            let verdict: String = db.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
-            ensure!(
-                verdict == "ok"
-                    && db
-                        .prepare("PRAGMA foreign_key_check")?
-                        .query([])?
-                        .next()?
-                        .is_none(),
-                "Copied catalog failed integrity checks"
-            );
-            ensure!(
-                !db.query_row("SELECT EXISTS(SELECT 1 FROM pending)", [], |r| r
-                    .get::<_, bool>(0))?,
-                "Complete pending recovery before copying"
-            );
+            integrity(&db)?;
             payload(lib, stage.path(), &db, &mut meter)
         })?;
     }
@@ -474,4 +493,23 @@ pub fn copy(
     }
     progress(meter.total, meter.total);
     Ok(dest)
+}
+
+fn integrity(db: &Connection) -> Result<()> {
+    let verdict: String = db.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
+    ensure!(
+        verdict == "ok"
+            && db
+                .prepare("PRAGMA foreign_key_check")?
+                .query([])?
+                .next()?
+                .is_none(),
+        "Snapshot catalog failed integrity checks"
+    );
+    ensure!(
+        !db.query_row("SELECT EXISTS(SELECT 1 FROM pending)", [], |r| r
+            .get::<_, bool>(0))?,
+        "Complete pending recovery before copying"
+    );
+    Ok(())
 }

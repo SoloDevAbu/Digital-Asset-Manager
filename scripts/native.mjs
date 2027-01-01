@@ -4,6 +4,33 @@ import { tmpdir } from "node:os";
 import { mkdirSync, writeFileSync, copyFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+function fail(name, result) {
+  // Only expose diagnostics from the generated fixture in CI annotations.
+  if (process.env.GITHUB_ACTIONS) {
+    const lines = result.stdout?.split(/\r?\n/) ?? [];
+    const last = lines.findLast((line) => line.startsWith("MARK "));
+    let problem = {};
+    if (last?.startsWith("MARK ERROR ")) {
+      try {
+        problem = JSON.parse(last.slice(11));
+      } catch {
+        // The watchdog may have interrupted the last line of stdout.
+      }
+    }
+    const detail = [
+      result.error?.code ?? result.signal ?? result.status,
+      problem.alert,
+      problem.message || last,
+    ]
+      .filter(Boolean)
+      .join(" · ")
+      .slice(0, 400);
+    const safe = detail.replaceAll("%", "%25").replace(/[\n\r]/g, " ");
+    console.error(`::error file=scripts/native.mjs::${name} · ${safe}`);
+  }
+  throw Error(name);
+}
+
 const suffix = process.platform === "win32" ? ".exe" : "";
 const binary = resolve("src-tauri/target/debug/digital-asset-manager" + suffix);
 const wrapper = process.env.DAM_NATIVE_RUNNER;
@@ -44,8 +71,39 @@ mkdirSync("reports", { recursive: true });
 writeFileSync("reports/native.log", output);
 console.log(output);
 if (result.status !== 0 || !result.stdout?.includes("NATIVE_SMOKE_PASSED")) {
-  throw new Error("Native webview did not complete the setup check");
+  fail("Native webview did not complete the setup check", result);
 }
+
+// Verify cold recovery of the same 1K library and 16 real imports. Keep
+// the existing smoke watchdog independent from two durable file transfers.
+const recovery = spawnSync(wrapper || binary, wrapper ? [binary] : [], {
+  encoding: "utf8",
+  env: {
+    ...process.env,
+    DAM_TEST_LIBRARY: library,
+    DAM_TEST_SOURCE: source,
+    DAM_PREVIEW_CHECK: "recovery",
+  },
+  timeout: 60000,
+  killSignal: "SIGKILL",
+});
+const recoveryLog = [
+  recovery.stdout,
+  recovery.stderr,
+  recovery.error,
+  recovery.signal,
+]
+  .filter(Boolean)
+  .join("\n");
+writeFileSync("reports/native-recovery.log", recoveryLog);
+console.log(recoveryLog);
+if (
+  recovery.status !== 0 ||
+  !recovery.stdout?.includes(
+    "NATIVE_SMOKE_PASSED verified backup and restored registration",
+  )
+)
+  fail("Native recovery check failed", recovery);
 
 // Use the same probe with another disposable library and only licensed font files.
 const fontLibrary = resolve(dir, "Typography");
@@ -82,7 +140,7 @@ if (
   fonts.status !== 0 ||
   !fonts.stdout?.includes('NATIVE_SMOKE_PASSED {"imported":4')
 )
-  throw Error("Native typography check failed");
+  fail("Native typography check failed", fonts);
 
 const editLibrary = resolve(dir, "Editing");
 const editSource = resolve(dir, "EditingSource");
@@ -118,4 +176,4 @@ if (
   editing.status !== 0 ||
   !editing.stdout?.includes('NATIVE_SMOKE_PASSED {"edited":true')
 )
-  throw Error("Native editor check failed");
+  fail("Native editor check failed", editing);

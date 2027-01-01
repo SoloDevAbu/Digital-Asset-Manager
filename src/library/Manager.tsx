@@ -23,13 +23,14 @@ import {
   Pin,
   RefreshCw,
   Search,
+  ShieldCheck,
   Unlink,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "../shell/Settings";
 import { Icon } from "../shell/controls";
-import { count, date, type Library } from "./types";
+import { bytes, count, date, type Library } from "./types";
 import "./manager.css";
 
 const icons = {
@@ -99,6 +100,7 @@ type Props = {
   ) => Promise<void>;
   reopen: boolean;
   setReopen: (value: boolean) => void;
+  backup: () => void;
   refresh: (lib: Library, resetCache?: boolean) => void;
 };
 const jobs = {
@@ -124,15 +126,6 @@ type Panel =
   | "remove"
   | "relink"
   | Exclude<Job, "measure">;
-
-function bytes(n: number) {
-  const level = Math.min(4, Math.floor(Math.log2(Math.max(1, n)) / 10));
-  return (
-    (n / 1024 ** level).toLocaleString("en-US", { maximumFractionDigits: 1 }) +
-    " " +
-    ["B", "KiB", "MiB", "GiB", "TiB"][level]
-  );
-}
 
 function Badge({ item }: { item: Pick<Entry, "icon" | "color"> }) {
   const Symbol = icons[item.icon] ?? LibraryBig;
@@ -461,6 +454,7 @@ export default function Manager({
   action,
   reopen,
   setReopen,
+  backup,
   refresh,
 }: Props) {
   const session = lib?.session ?? 0;
@@ -702,6 +696,9 @@ export default function Manager({
               <p>{query ? "No matches" : "No libraries yet"}</p>
             )}
           </div>
+          <button className="lm-backup" onClick={backup}>
+            <ShieldCheck /> Backup &amp; Recovery
+          </button>
           <div className="lm-row">
             <button className="secondary" onClick={() => action("open")}>
               <FolderOpen />

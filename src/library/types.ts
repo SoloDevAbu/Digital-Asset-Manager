@@ -79,6 +79,15 @@ const shortDate = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
 });
 export const date = (n: number) => shortDate.format(n * 1000);
+export function bytes(n: number) {
+  const level = Math.min(4, Math.floor(Math.log2(Math.max(1, n)) / 10));
+  return (
+    (n / 1024 ** level).toLocaleString("en-US", { maximumFractionDigits: 1 }) +
+    " " +
+    ["B", "KiB", "MiB", "GiB", "TiB"][level]
+  );
+}
+
 export const size = (n: number) =>
   n >= 1048576
     ? (n / 1048576).toFixed(1) + " MB"

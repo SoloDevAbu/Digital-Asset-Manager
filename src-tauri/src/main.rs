@@ -12,6 +12,7 @@ mod discovery;
 mod edit;
 mod embedded;
 mod fonts;
+mod health;
 mod import;
 mod integrations;
 mod libraries;
@@ -469,6 +470,7 @@ fn main() {
             libraries::library_action,
             libraries::library_manager,
             libraries::library_storage,
+            libraries::backup::backup_action,
             libraries::cancel_storage,
             page,
             detail,

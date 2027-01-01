@@ -343,3 +343,8 @@
     padding: 18px;
   }
 }
+
+.lm-backup {
+  margin: 6px 14px 10px;
+  color: var(--accent);
+}

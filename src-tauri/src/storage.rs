@@ -7,6 +7,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// The repository marker is also honored by recursive collection and all
+// directory-based destinations, including during staging and retention.
+pub const BACKUP_MARKER: &str = "dam-repository.json";
+
 pub fn relative(hash: &str, ext: &str) -> Result<String> {
     ensure!(
         hash.len() == 64

@@ -119,7 +119,8 @@ fn hidden(p: &Path) -> bool {
         .is_some_and(|s| s.to_string_lossy().starts_with('.'))
 }
 fn library(path: &Path) -> bool {
-    path.join("library.json").is_file() && path.join("database/catalog.sqlite").is_file()
+    path.join(storage::BACKUP_MARKER).is_file()
+        || (path.join("library.json").is_file() && path.join("database/catalog.sqlite").is_file())
 }
 pub fn discover(
     root: &Path,

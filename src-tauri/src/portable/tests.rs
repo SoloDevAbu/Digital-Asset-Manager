@@ -2,7 +2,7 @@ use super::*;
 
 const ORIGINAL: &[u8] = include_bytes!("../../../tests/fixtures/0.jpg");
 
-fn seed(parent: &Path) -> Result<(Library, PathBuf)> {
+pub(crate) fn seed(parent: &Path) -> Result<(Library, PathBuf)> {
     let lib = library::create(parent, "Catalog")?;
     registry::write_identity(&lib.root, &registry::new_id()?)?;
     let src = parent.join("Sunrise.jpg");

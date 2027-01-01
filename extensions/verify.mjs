@@ -394,6 +394,16 @@ try {
   console.log("1000 watch burst ms", performance.now() - tick, "end", cpu());
   assert.equal(readdirSync(join(root, ".dam-bridge-v1", session)).length, 0);
   console.log("Extension roundtrip passed");
+} catch (error) {
+  // Keep a useful failure location even when the runner's log artifact
+  // cannot be downloaded. Never include page content or transfer details.
+  if (process.env.GITHUB_ACTIONS) {
+    const line = error.stack?.match(/verify\.mjs:(\d+):/)?.[1] || 1;
+    console.error(
+      `::error file=extensions/verify.mjs,line=${line}::Extension check failed (${error.name})`,
+    );
+  }
+  throw error;
 } finally {
   await ctx?.close();
   web.close();
@@ -401,5 +411,5 @@ try {
     writeFileSync(join(root, "stop"), "");
     await once(instance, "exit");
   }
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 }

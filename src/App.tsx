@@ -33,6 +33,7 @@ import {
   FolderOpen,
   FolderPlus,
   Images,
+  ShieldCheck,
   LoaderCircle,
   X,
 } from "lucide-react";
@@ -55,6 +56,30 @@ import { modes, type Asset } from "./library/types";
 import { sizing, usePreferences, type Change } from "./library/preferences";
 import { Pages, Thumbs } from "./library/resources";
 import { Button } from "@/components/ui/button";
+import { BackupSession } from "./library/backup/session";
+
+const BackupManager = lazy(() => import("./library/backup/Manager"));
+function BackupStatus({
+  service,
+  open,
+}: {
+  service: BackupSession;
+  open: () => void;
+}) {
+  const { notice, action } = useSyncExternalStore(
+    service.subscribe,
+    service.read,
+  );
+  const running =
+    action === "scheduled" || action === "full" || action === "incremental";
+  if (!notice && !running) return null;
+  return (
+    <button onClick={open} aria-live="polite">
+      <ShieldCheck />
+      {running ? "Backing up…" : notice}
+    </button>
+  );
+}
 
 function Activity({ cache }: { cache: Thumbs }) {
   const pending = useSyncExternalStore(cache.subscribe, cache.pending);
@@ -132,7 +157,11 @@ export function App() {
   const [boardDrop, setBoardDrop] = useState<Record<string, unknown>>();
   useEffect(() => {
     function open(e: Event) {
-      if (currentDialog.current === "libraries" || switching.current) return;
+      if (
+        ["libraries", "backup"].includes(currentDialog.current) ||
+        switching.current
+      )
+        return;
       if (pending()) return fail("Save or cancel your inspector edit first.");
       setBoardDrop((e as CustomEvent).detail);
       setDialog("boards");
@@ -183,6 +212,8 @@ export function App() {
   const [revision, refresh] = useState(0);
   const [epoch, reset] = useState(0);
   const session = lib?.session || 0;
+  const backup = useMemo(() => new BackupSession(session), [session]);
+  useEffect(() => backup.start(!!lib?.device_key), [backup]);
   const query = useMemo(
     () => ({
       ...options,
@@ -269,7 +300,10 @@ export function App() {
   );
   useEffect(() => () => cache.dispose(), [cache]);
   function showSettings(tab: string) {
-    if (pending() && ["duplicates", "boards", "libraries"].includes(tab)) {
+    if (
+      pending() &&
+      ["duplicates", "boards", "libraries", "backup"].includes(tab)
+    ) {
       fail("Save or cancel the inspector edit first.");
       return;
     }
@@ -860,6 +894,11 @@ export function App() {
                         Open library
                       </button>
                     </div>
+                    {isTauri() && (
+                      <button onClick={() => showSettings("backup")}>
+                        <ShieldCheck /> Backup &amp; Recovery
+                      </button>
+                    )}
                   </div>
                 )}
                 {lib && prefs.inspector && (
@@ -931,6 +970,10 @@ export function App() {
               {lib?.path || "No library open"}
             </span>
             <div className="spacer" />
+            <BackupStatus
+              service={backup}
+              open={() => showSettings("backup")}
+            />
             <Activity cache={cache} />
             <span>{prefs[sizing(prefs).key]} px</span>
           </footer>
@@ -947,12 +990,31 @@ export function App() {
               />
             </Suspense>
           )}
-          {dialog === "libraries" ? (
+          {dialog === "backup" ? (
+            <Suspense>
+              <BackupManager
+                key={session}
+                service={backup}
+                lib={lib}
+                close={() => setDialog("")}
+                libraries={() => setDialog("libraries")}
+                repaired={(kind) => {
+                  if (kind === "thumbnails") reset((n) => n + 1);
+                  else {
+                    pages.invalidate();
+                    picks.clear();
+                    refresh((n) => n + 1);
+                  }
+                }}
+              />
+            </Suspense>
+          ) : dialog === "libraries" ? (
             <Suspense>
               <LibraryManager
                 lib={lib}
                 close={() => setDialog("")}
                 action={action}
+                backup={() => showSettings("backup")}
                 reopen={prefs.reopen}
                 setReopen={(reopen) => change({ reopen })}
                 refresh={(info, resetCache) => {
