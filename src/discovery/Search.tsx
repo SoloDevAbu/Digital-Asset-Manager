@@ -1,10 +1,11 @@
-import { tracePage } from "../library/resources";
+import { Lru, tracePage } from "../library/resources";
 import { presets } from "../colors/palette";
 import {
   useSyncExternalStore,
   useLayoutEffect,
   useEffect,
   useState,
+  useMemo,
   useRef,
   type RefObject,
 } from "react";
@@ -81,11 +82,30 @@ export function SearchBox({
   }, [text, composing, execute, options, prefs.delay]);
   const [show, toggle] = useState(false);
   const [index, point] = useState(-1);
-  const [data, set] = useState<Suggestions>();
+  // Repeat/backspace results are valid only for this catalog and history
+  // generation. Charge for the response as well as limiting prefix count.
+  const suggestions = useMemo(
+    () =>
+      new Lru<string, Suggestions>(128 * 1024, (v) =>
+        Math.max(16 * 1024, JSON.stringify(v).length * 2),
+      ),
+    [lib?.session, lib?.revision, version, recent, prefs.limit],
+  );
+  const [answer, set] = useState<{
+    owner: typeof suggestions;
+    text: string;
+    value: Suggestions;
+  }>();
+  const data = show
+    ? (suggestions.peek(text) ??
+      (answer?.owner === suggestions && answer.text === text
+        ? answer.value
+        : undefined))
+    : undefined;
   const root = useRef<HTMLDivElement>(null);
   const { partial, kind, before } = token(text);
   useLayoutEffect(() => {
-    if (!lib || !show) return;
+    if (!lib || !show || suggestions.get(text)) return;
     let live = true;
     const delay = setTimeout(
       () =>
@@ -96,7 +116,9 @@ export function SearchBox({
           limit: prefs.limit,
         })
           .then((v) => {
-            if (live) set(v);
+            if (!live) return;
+            suggestions.set(text, v);
+            set({ owner: suggestions, text, value: v });
           })
           .catch(() => {}),
       3,
@@ -105,7 +127,7 @@ export function SearchBox({
       live = false;
       clearTimeout(delay);
     };
-  }, [text, show, lib?.revision, version, recent, prefs.limit]);
+  }, [text, show, suggestions]);
   useEffect(() => {
     if (!show) return;
     function close(e: PointerEvent) {

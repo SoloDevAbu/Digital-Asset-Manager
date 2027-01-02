@@ -198,3 +198,44 @@ test("long runs keep content bounded and restore a mid-library viewport", async 
     .press("ArrowRight");
   await expect(page.locator('[data-index="' + anchor + '"]')).toBeInViewport();
 });
+
+test("scrolling reuses the grid keyboard subscription and keeps the live window usable", async ({
+  page,
+}) => {
+  await start(page);
+  await expect(page.locator("footer .ready")).toBeVisible();
+  const changes = await page.evaluate(async () => {
+    const add = window.addEventListener;
+    const remove = window.removeEventListener;
+    let changes = 0;
+    const grid = document.querySelector<HTMLElement>(".grid-scroll")!;
+    // Count registration churn without keeping references to listeners.
+    window.addEventListener = function (type: string, ...args: any[]) {
+      if (type === "keydown") changes++;
+      Reflect.apply(add, window, [type, ...args]);
+    };
+    window.removeEventListener = function (type: string, ...args: any[]) {
+      if (type === "keydown") changes++;
+      Reflect.apply(remove, window, [type, ...args]);
+    };
+    try {
+      for (let i = 0; i < 24; ++i) {
+        grid.scrollTop += 220;
+        await new Promise(requestAnimationFrame);
+      }
+      return changes;
+    } finally {
+      window.addEventListener = add;
+      window.removeEventListener = remove;
+    }
+  });
+  expect(changes).toBe(0);
+  const visible = page.locator(".tile").nth(6);
+  await visible.click();
+  const first = Number(await visible.getAttribute("data-index"));
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".tile[aria-selected=true]")).toHaveAttribute(
+    "data-index",
+    String(first + 1),
+  );
+});

@@ -68,6 +68,19 @@ export function tracePage(stage: string) {
 }
 let serial = 0;
 export class Pages {
+  static begin(session: number, query: Query) {
+    const pages = new Pages(session, query);
+    // Grid joins this request, or retries a failed read through its normal
+    // error path. No speculative search on individual keystrokes.
+    void pages.read(0).catch(() => {});
+    return pages;
+  }
+  matches(session: number, query: Query) {
+    return (
+      this.session === session &&
+      JSON.stringify(this.query) === JSON.stringify(query)
+    );
+  }
   cache = new Lru<number, Page>(12);
   private fresh = new WeakSet<Page>();
   pinned?: number;
@@ -207,12 +220,24 @@ class CachedImage {
   private url?: string;
   private leases = 0;
   constructor(
-    readonly bytes: ArrayBuffer,
+    private bytes: ArrayBuffer | undefined,
     readonly edge: number,
   ) {}
+  // A tiny encoded string fits within the original minimum entry charge.
+  // Keep the weight stable even after surrendering its input ArrayBuffer.
+  get charge() {
+    return Math.max(
+      this.bytes?.byteLength ?? 0,
+      this.edge > 512 ? 3 * 1048576 : 65536,
+    );
+  }
+  get inline() {
+    return !this.bytes ? this.url : undefined;
+  }
   acquire() {
     if (!this.url) {
-      const bytes = new Uint8Array(this.bytes) as Uint8Array & {
+      const buffer = this.bytes!;
+      const bytes = new Uint8Array(buffer) as Uint8Array & {
         toBase64?: () => string;
       };
       const type = bytes[0] === 137 ? "image/png" : "image/jpeg";
@@ -221,7 +246,9 @@ class CachedImage {
       this.url =
         bytes.byteLength <= 32 * 1024 && bytes.toBase64
           ? `data:${type};base64,${bytes.toBase64()}`
-          : URL.createObjectURL(new Blob([this.bytes], { type }));
+          : URL.createObjectURL(new Blob([buffer], { type }));
+      if (bytes.byteLength <= 16 * 1024 && this.url.startsWith("data:"))
+        this.bytes = undefined;
     }
     this.leases++;
     return this.url;
@@ -229,9 +256,7 @@ class CachedImage {
   release() {
     if (--this.leases === 0 && this.url) {
       if (this.url.startsWith("blob:")) URL.revokeObjectURL(this.url);
-      // Keep only tiny inline encodings for remounts. Even a two-byte
-      // base64 string plus the original fits the existing 64 KiB charge.
-      else if (this.bytes.byteLength <= 16 * 1024) return;
+      else if (!this.bytes) return;
       this.url = undefined;
     }
   }
@@ -258,9 +283,12 @@ export class Thumbs {
     private disk: number,
     memory: number,
   ) {
-    this.cache = new Lru(memory * 1048576, (item) =>
-      Math.max(item.bytes.byteLength, item.edge > 512 ? 3 * 1048576 : 65536),
-    );
+    this.cache = new Lru(memory * 1048576, (item) => item.charge);
+  }
+  // Inline URLs are immutable. Blob URLs must still acquire a lease
+  // before use, so never expose those during a speculative render.
+  inline(key: number, edge: number) {
+    return this.cache.peek(key + ":" + edge)?.inline;
   }
   subscribe = (cb: () => void) => {
     if (this.closed) return () => {};

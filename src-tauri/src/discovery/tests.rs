@@ -442,3 +442,18 @@ fn revisiting_queries_keeps_order_and_rejects_old_snapshots() -> Result<()> {
     assert_eq!(ids(&mut lib, "dashboard rating:<=1")?, [1, 2, 3, 4]);
     Ok(())
 }
+
+#[test]
+fn common_prefix_keeps_date_order_and_exact_matches_still_win() -> Result<()> {
+    let (_dir, mut lib) = fixture()?;
+    // No matching place, tag or description. Both names start with the prefix.
+    lib.db
+        .execute_batch("UPDATE assets SET name='Layout ' || id WHERE id IN (1,2)")?;
+    index::rebuild(&lib.db)?;
+    assert_eq!(ids(&mut lib, "lay")?, [2, 1]);
+    lib.db
+        .execute_batch("UPDATE assets SET name='Layout' WHERE id=1")?;
+    index::rebuild(&lib.db)?;
+    assert_eq!(ids(&mut lib, "layout")?, [1, 2]);
+    Ok(())
+}

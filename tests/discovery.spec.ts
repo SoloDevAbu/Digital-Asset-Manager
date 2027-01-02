@@ -116,3 +116,41 @@ test("late responses do not replace newer results", async ({ page: p }) => {
   await expect(p.locator(".tile").first()).toContainText("Pacific");
   await p.screenshot({ path: "reports/search.png" });
 });
+
+test("repeat prefix reuses suggestions and a new query starts one first page", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    const calls = { suggestions: 0, pages: 0 };
+    (window as any).calls = calls;
+    api.invoke = (command: string, data: any) => {
+      if (
+        command === "discover" &&
+        data.request.action === "suggest" &&
+        data.request.name === "tag:nat"
+      )
+        calls.suggestions++;
+      if (command === "page" && data.start === 0 && data.query.text === "Amber")
+        calls.pages++;
+      return invoke(command, data);
+    };
+  });
+  const input = page.getByLabel("Search assets");
+  await input.fill("tag:nat");
+  await expect(page.locator(".suggest").first()).toContainText("Nature");
+  await input.fill("Amber");
+  await expect(
+    page.locator('.grid-scroll[data-search="Amber"] .tile').first(),
+  ).toBeVisible();
+  await input.fill("tag:nat");
+  await expect(page.locator(".suggest").first()).toContainText("Nature");
+  await expect(
+    page.locator('.grid-scroll[data-search="tag:nat"]'),
+  ).toBeVisible();
+  expect(await page.evaluate(() => (window as any).calls)).toEqual({
+    suggestions: 1,
+    pages: 1,
+  });
+});

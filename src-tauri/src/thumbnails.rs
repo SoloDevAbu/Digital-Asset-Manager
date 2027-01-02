@@ -136,11 +136,8 @@ pub(crate) fn decode_preview(data: &[u8]) -> Result<image::DynamicImage> {
 
 pub fn previous(db: &Connection, key: i64, edge: u32) -> Result<Option<String>> {
     Ok(db
-        .query_row(
-            "SELECT version FROM thumbnails WHERE preview=? AND edge=?",
-            params![key, edge],
-            |r| r.get(0),
-        )
+        .prepare_cached("SELECT version FROM thumbnails WHERE preview=? AND edge=?")?
+        .query_row(params![key, edge], |r| r.get(0))
         .optional()?)
 }
 
@@ -155,7 +152,7 @@ impl Library {
         limit: i64,
     ) -> Result<()> {
         if !changed {
-            self.db.execute("UPDATE thumbnails SET accessed=unixepoch() WHERE preview=? AND edge=? AND accessed<unixepoch()-60",params![key,edge])?;
+            self.db.prepare_cached("UPDATE thumbnails SET accessed=unixepoch() WHERE preview=? AND edge=? AND accessed<unixepoch()-60")?.execute(params![key,edge])?;
             return Ok(());
         }
         crate::storage::folder(&self.root.join("thumbnails"))?;
@@ -170,14 +167,10 @@ impl Library {
         } else {
             temp.persist_noclobber(&dst)?;
         }
-        tx.execute(
-            "DELETE FROM thumbnails WHERE preview=? AND edge=?",
-            params![key, edge],
-        )?;
-        tx.execute(
-            "INSERT INTO thumbnails VALUES(?,?,?,?,unixepoch())",
-            params![key, edge, version, data.len()],
-        )?;
+        tx.prepare_cached("DELETE FROM thumbnails WHERE preview=? AND edge=?")?
+            .execute(params![key, edge])?;
+        tx.prepare_cached("INSERT INTO thumbnails VALUES(?,?,?,?,unixepoch())")?
+            .execute(params![key, edge, version, data.len()])?;
         tx.commit()?;
         self.trim_step(limit, 32).map(|_| ())
     }
@@ -187,9 +180,10 @@ impl Library {
             !crate::storage::linked(&self.root.join("thumbnails")),
             "Invalid cache directory"
         );
-        let mut size: i64 =
-            self.db
-                .query_row("SELECT bytes FROM cache_usage WHERE id=1", [], |r| r.get(0))?;
+        let mut size: i64 = self
+            .db
+            .prepare_cached("SELECT bytes FROM cache_usage WHERE id=1")?
+            .query_row([], |r| r.get(0))?;
         if size <= limit {
             return Ok(true);
         }

@@ -9,6 +9,7 @@ import { useOrg } from "../organization/store";
 import type { Asset } from "../library/types";
 import {
   Frames,
+  frameURLs,
   tier,
   zoom,
   useSource,
@@ -91,22 +92,33 @@ function Raster({
       cancel?.();
     };
   }, [edge, source, manager]);
+  const sequence = useRef<ReturnType<typeof frameURLs> | undefined>(undefined);
+  useLayoutEffect(() => {
+    const el = img.current;
+    const urls = frameURLs(frames);
+    sequence.current = urls;
+    return () => {
+      el?.removeAttribute("src");
+      urls.dispose();
+    };
+  }, [frames]);
   useLayoutEffect(() => {
     const el = img.current;
     if (!el || !frames.length) return;
-    const urls = frames.map((f) => URL.createObjectURL(f.blob));
+    const urls = sequence.current!;
     let timer: number,
       idx = 0;
     const advance = () => {
-      el.src = urls[idx];
+      const next = urls.at(idx);
+      if (el.getAttribute("src") !== next) el.src = next;
       step(idx);
       if (play && active && frames.length > 1)
         timer = window.setTimeout(() => {
-          idx = (idx + 1) % urls.length;
+          idx = (idx + 1) % frames.length;
           advance();
         }, frames[idx].ms / rate);
     };
-    el.dataset.sequence = String(urls.length);
+    el.dataset.sequence = String(frames.length);
     el.dataset.encoded = String(
       frames.reduce((total, f) => total + f.blob.size, 0),
     );
@@ -117,13 +129,11 @@ function Raster({
     };
     const restart = () => playFrom(0);
     el.addEventListener("restart", restart);
-    playFrom(Math.min(Number(el.dataset.frame || 0), urls.length - 1));
+    playFrom(Math.min(Number(el.dataset.frame || 0), frames.length - 1));
     return () => {
       clearTimeout(timer);
       el.dataset.frame = String(idx);
       el.removeEventListener("restart", restart);
-      el.removeAttribute("src");
-      urls.forEach(URL.revokeObjectURL);
     };
   }, [frames, play, rate, active]);
   return (

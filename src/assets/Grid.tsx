@@ -4,6 +4,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -273,8 +274,11 @@ export function Grid({
         return;
       }
     }
-    const onScreen = cells.filter(visible);
-    const first = onScreen.find((c) => c.index === focus) ?? onScreen[0];
+    const first =
+      (focus === undefined
+        ? undefined
+        : cells.find((c) => c.index === focus && visible(c))) ??
+      cells.find(visible);
     const anchor = strip && current >= 0 ? current : (first?.index ?? 0);
     last.current = {
       scroll,
@@ -427,87 +431,89 @@ export function Grid({
       );
     aim({ index, extend });
   }
-  useEffect(() => {
-    function keydown(e: KeyboardEvent) {
-      if (
-        e.defaultPrevented ||
-        e.isComposing ||
-        e.altKey ||
-        context ||
-        document.querySelector('[role="dialog"],.popup') ||
-        (e.target as Element).closest?.(
-          "input,select,textarea,[contenteditable=true],[role=separator],.list-head",
-        )
+  // Keep one native listener through all scroll, resize and page commits.
+  // An effect event still sees the latest cells and selection.
+  const keydown = useEffectEvent((e: KeyboardEvent) => {
+    if (
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.altKey ||
+      context ||
+      document.querySelector('[role="dialog"],.popup') ||
+      (e.target as Element).closest?.(
+        "input,select,textarea,[contenteditable=true],[role=separator],.list-head",
       )
-        return;
-      if (!ready || !total) return;
-      if (e.ctrlKey || e.metaKey) {
-        if (e.key.toLowerCase() === "a") {
-          e.preventDefault();
-          const index = pick.focus?.index ?? cells.find(visible)?.index ?? 0;
-          const asset = pages.item(index);
-          picks.set(
-            [[0, total]],
-            pages.revision,
-            asset ? { asset, index } : undefined,
-            index,
-          );
-        }
-        return;
-      }
-      if (
-        !e.shiftKey &&
-        (e.key === " " || e.key.toLowerCase() === "c") &&
-        !(e.target as Element).closest?.("button:not(.tile)")
-      ) {
-        if (e.key === " " && (pick.focus || strip)) {
-          e.preventDefault();
-          if (!e.repeat) open(pick.focus?.index ?? current);
-        } else if (
-          e.key.toLowerCase() === "c" &&
-          (compareFonts ? pick.count >= 2 && pick.count <= 6 : pick.count === 2)
-        ) {
-          e.preventDefault();
-          compare();
-        }
-        return;
-      }
-      const cols = flow.columns;
-      const step = Math.max(1, Math.floor(flow.viewport / flow.step)) * cols;
-      const from = target?.index ?? pick.focus?.index ?? (strip ? current : -1);
-      const destinations: Record<string, number> = {
-        Home: 0,
-        End: total - 1,
-        PageDown: from + step,
-        PageUp: from - step,
-        ArrowLeft: from - 1,
-        ArrowRight: from + 1,
-        ArrowDown: from + cols,
-        ArrowUp: from - cols,
-      };
-      if (e.key in destinations) {
+    )
+      return;
+    if (!ready || !total) return;
+    if (e.ctrlKey || e.metaKey) {
+      if (e.key.toLowerCase() === "a") {
         e.preventDefault();
-        let dest = destinations[e.key];
-        if (flow.masonry && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-          const c = cells.find((c) => c.index === from);
-          if (c)
-            dest =
-              cells
-                .filter(
-                  (b) =>
-                    b.left === c.left &&
-                    (e.key === "ArrowDown" ? b.top > c.top : b.top < c.top),
-                )
-                .sort(
-                  (a, b) => Math.abs(a.top - c.top) - Math.abs(b.top - c.top),
-                )[0]?.index ?? dest;
-        }
-        jump(dest, e.shiftKey);
-      } else if (e.key === "Escape") aim(undefined);
+        const index = pick.focus?.index ?? cells.find(visible)?.index ?? 0;
+        const asset = pages.item(index);
+        picks.set(
+          [[0, total]],
+          pages.revision,
+          asset ? { asset, index } : undefined,
+          index,
+        );
+      }
+      return;
     }
+    if (
+      !e.shiftKey &&
+      (e.key === " " || e.key.toLowerCase() === "c") &&
+      !(e.target as Element).closest?.("button:not(.tile)")
+    ) {
+      if (e.key === " " && (pick.focus || strip)) {
+        e.preventDefault();
+        if (!e.repeat) open(pick.focus?.index ?? current);
+      } else if (
+        e.key.toLowerCase() === "c" &&
+        (compareFonts ? pick.count >= 2 && pick.count <= 6 : pick.count === 2)
+      ) {
+        e.preventDefault();
+        compare();
+      }
+      return;
+    }
+    const cols = flow.columns;
+    const step = Math.max(1, Math.floor(flow.viewport / flow.step)) * cols;
+    const from = target?.index ?? pick.focus?.index ?? (strip ? current : -1);
+    const destinations: Record<string, number> = {
+      Home: 0,
+      End: total - 1,
+      PageDown: from + step,
+      PageUp: from - step,
+      ArrowLeft: from - 1,
+      ArrowRight: from + 1,
+      ArrowDown: from + cols,
+      ArrowUp: from - cols,
+    };
+    if (e.key in destinations) {
+      e.preventDefault();
+      let dest = destinations[e.key];
+      if (flow.masonry && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        const c = cells.find((c) => c.index === from);
+        if (c)
+          dest =
+            cells
+              .filter(
+                (b) =>
+                  b.left === c.left &&
+                  (e.key === "ArrowDown" ? b.top > c.top : b.top < c.top),
+              )
+              .sort(
+                (a, b) => Math.abs(a.top - c.top) - Math.abs(b.top - c.top),
+              )[0]?.index ?? dest;
+      }
+      jump(dest, e.shiftKey);
+    } else if (e.key === "Escape") aim(undefined);
+  });
+  useEffect(() => {
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  });
+  }, []);
   const drag = useRef<{
     x: number;
     y: number;

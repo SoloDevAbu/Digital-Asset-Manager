@@ -60,3 +60,18 @@ it("aborts outstanding frames and retires timers on a library switch", async () 
     vi.useRealTimers();
   }
 });
+
+it("registers only displayed frames and releases each URL once", async () => {
+  const { frameURLs } = await import("./resources");
+  const createObjectURL = vi.fn(() => "blob:displayed");
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
+  const urls = frameURLs(
+    Array.from({ length: 240 }, () => ({ blob: new Blob(), ms: 100 })),
+  );
+  expect(urls.at(3)).toEqual(urls.at(3));
+  expect(createObjectURL).toHaveBeenCalledOnce();
+  urls.dispose();
+  urls.dispose();
+  expect(revokeObjectURL).toHaveBeenCalledOnce();
+});

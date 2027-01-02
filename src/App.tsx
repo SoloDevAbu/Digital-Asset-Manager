@@ -11,6 +11,7 @@ import { SelectionBar } from "./assets/SelectionBar";
 import "./import/import.css";
 import {
   useCallback,
+  useLayoutEffect,
   useEffect,
   useMemo,
   useRef,
@@ -52,7 +53,7 @@ import {
   type Update,
 } from "./library/types";
 import { Picks, usePick } from "./library/selection";
-import { modes, type Asset } from "./library/types";
+import { defaultQuery, modes, type Asset } from "./library/types";
 import { sizing, usePreferences, type Change } from "./library/preferences";
 import { Pages, Thumbs } from "./library/resources";
 import { Button } from "@/components/ui/button";
@@ -214,25 +215,35 @@ export function App() {
   const session = lib?.session || 0;
   const backup = useMemo(() => new BackupSession(session), [session]);
   useEffect(() => backup.start(!!lib?.device_key), [backup]);
-  const query = useMemo(
-    () => ({
-      ...options,
+  const compose = useCallback(
+    (location: Query, mapped = finder.mapped): Query => ({
+      ...location,
       fuzzy: finder.prefs.fuzzy,
-      mapped: finder.mapped,
-      scope,
+      mapped,
       order: prefs.order,
       direction: prefs.direction,
-      group: scope === "fonts" ? ("family" as const) : prefs.group,
+      group: location.scope === "fonts" ? "family" : prefs.group,
     }),
     [
-      options,
       finder.prefs.fuzzy,
       finder.mapped,
-      scope,
       prefs.order,
       prefs.direction,
       prefs.group,
     ],
+  );
+  const query = useMemo(() => compose(options), [compose, options]);
+  // Start only a committed navigation, after debounce. Overlap the first
+  // page IPC with React reconciliation and measuring the new scrollport.
+  const pendingPage = useRef<Pages | undefined>(undefined);
+  const execute = useCallback(
+    (value: string, explicit = false) => {
+      const next = finder.execute(value, explicit);
+      if (next && session && next.scope !== "fonts")
+        pendingPage.current = Pages.begin(session, compose(next));
+      return next;
+    },
+    [finder.execute, session, compose],
   );
   const [aiView, showAI] = useState<{ id: number; tab: string }>();
   const [mountedAI, mountAI] = useState(0);
@@ -267,7 +278,13 @@ export function App() {
   }, [session]);
   useEffect(() => setEditing(undefined), [session]);
   const Browser = scope === "fonts" ? FontWorkspace : Grid;
-  const pages = useMemo(() => new Pages(session, query), [session, query]);
+  const pages = useMemo(() => {
+    const early = pendingPage.current;
+    return early?.matches(session, query) ? early : new Pages(session, query);
+  }, [session, query]);
+  useLayoutEffect(() => {
+    pendingPage.current = undefined;
+  }, [pages]);
   const currentPages = useRef(pages);
   currentPages.current = pages;
   useEffect(() => {
@@ -328,6 +345,9 @@ export function App() {
     };
   }, []);
   function replaceLibrary(result: Library | null) {
+    pendingPage.current = result
+      ? Pages.begin(result.session, compose(defaultQuery, false))
+      : undefined;
     setLib(result);
     setBoardDrop(undefined);
     picks.clear();
@@ -366,7 +386,7 @@ export function App() {
       setBusy(false);
     }
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prefs.reopen && isTauri()) void action("restore");
   }, []);
   function apply(result: Library) {
@@ -735,7 +755,7 @@ export function App() {
           : null
       }
     >
-      <Discovery.Provider value={finder}>
+      <Discovery.Provider value={{ ...finder, execute }}>
         {lib && mountedAI === session && (
           <Suspense>
             <AIWorkspace

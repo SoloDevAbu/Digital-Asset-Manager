@@ -153,3 +153,17 @@ fn gallery_tier_maintains_source_bounds_and_cache_integrity() -> Result<()> {
     assert_eq!(fs::read(p)?, source);
     Ok(())
 }
+
+#[test]
+fn borrowed_rgb_encoding_matches_the_original_quality_and_bytes() -> Result<()> {
+    for image in [
+        image::load_from_memory(include_bytes!("../../tests/fixtures/0.jpg"))?,
+        image::DynamicImage::new_luma8(128, 32),
+    ] {
+        let mut expected = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut expected, 85)
+            .encode_image(&image.to_rgb8())?;
+        assert_eq!(media::encode(&image)?, expected);
+    }
+    Ok(())
+}

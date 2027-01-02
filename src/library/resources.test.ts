@@ -149,3 +149,68 @@ it("a stale unsubscribe cannot drop a replacement thumbnail request", async () =
   await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1));
   cache.dispose();
 });
+
+it("joins early page reads only for the same session, sort and query", async () => {
+  const read = vi.fn(async () => ({
+    total: 1,
+    items: [{ id: 8 }],
+    revision: 2,
+  }));
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: read } });
+  const query = {
+    scope: "all",
+    order: "added",
+    direction: "desc",
+    group: "",
+    text: "architecture",
+    format: "",
+  } as const;
+  const pages = Pages.begin(7, query);
+  expect(read).toHaveBeenCalledOnce();
+  expect(pages.matches(7, { ...query })).toBe(true);
+  expect(pages.matches(8, query)).toBe(false);
+  expect(pages.matches(7, { ...query, text: "" })).toBe(false);
+  expect(pages.matches(7, { ...query, order: "name" })).toBe(false);
+  expect((await pages.read(0)).items[0].id).toBe(8);
+  expect(read).toHaveBeenCalledOnce();
+  pages.invalidate();
+  await pages.read(0);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("serves immutable inline remounts without keeping the binary copy or changing eviction weight", async () => {
+  const read = vi.fn(async () => new ArrayBuffer(16000));
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: read } });
+  const original = Object.getOwnPropertyDescriptor(
+    Uint8Array.prototype,
+    "toBase64",
+  );
+  Object.defineProperty(Uint8Array.prototype, "toBase64", {
+    value: () => "AA==",
+    configurable: true,
+  });
+  try {
+    const cache = new Thumbs(1, 1, 64, 1);
+    for (let i = 0; i < 17; i++) {
+      const image = await new Promise<
+        Parameters<Parameters<Thumbs["load"]>[3]>[0]
+      >((done) => {
+        cache.load(i, 160, 2, done);
+      });
+      expect(cache.inline(i, 160)).toBeUndefined();
+      const url = image!.acquire();
+      image!.release();
+      expect(image).toHaveProperty("bytes", undefined);
+      expect(cache.inline(i, 160)).toBe(url);
+      expect(image!.charge).toBe(65536);
+    }
+    expect(cache.inline(0, 160)).toBeUndefined();
+    expect(cache.inline(1, 160)).toMatch(/^data:/);
+    cache.dispose();
+    expect(cache.inline(1, 160)).toBeUndefined();
+  } finally {
+    if (original)
+      Object.defineProperty(Uint8Array.prototype, "toBase64", original);
+    else Reflect.deleteProperty(Uint8Array.prototype, "toBase64");
+  }
+});

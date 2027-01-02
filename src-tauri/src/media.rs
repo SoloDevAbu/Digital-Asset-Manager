@@ -259,7 +259,12 @@ pub fn encode(img: &DynamicImage) -> Result<Vec<u8>> {
     if img.color().has_alpha() {
         img.write_to(&mut Cursor::new(&mut data), ImageFormat::Png)?;
     } else {
-        JpegEncoder::new_with_quality(&mut data, 85).encode_image(&img.to_rgb8())?;
+        let mut encoder = JpegEncoder::new_with_quality(&mut data, 85);
+        if let Some(rgb) = img.as_rgb8() {
+            encoder.encode_image(rgb)?;
+        } else {
+            encoder.encode_image(&img.to_rgb8())?;
+        }
     }
     Ok(data)
 }

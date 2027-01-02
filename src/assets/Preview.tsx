@@ -22,18 +22,21 @@ export const Preview = memo(function Preview({
   edge?: number;
   priority?: number;
 }) {
-  const [url, set] = useState<string | null>();
+  const [url, set] = useState<string | null | undefined>(() =>
+    source === null ? undefined : cache.inline(source, edge),
+  );
   // Attach cached leases before paint. Misses still enter the bounded queue.
   useLayoutEffect(() => {
-    if (source === null) return;
+    if (source === null) return set(undefined);
     let release: (() => void) | undefined;
-    set(undefined);
     const stop = cache.load(source, edge, priority, (image) => {
       if (image) {
         release = () => image.release();
         set(image.acquire());
       } else set(null);
     });
+    // A hit delivered synchronously needs no intermediate skeleton commit.
+    if (stop) set(undefined);
     return () => {
       stop?.();
       release?.();

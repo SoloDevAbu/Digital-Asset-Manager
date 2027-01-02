@@ -642,11 +642,13 @@ pub fn quick_ranks(db: &Connection, q: &Query) -> Result<Vec<i64>> {
             .query_map([&phrase], |row| row.get::<_, i64>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let starts = read(&format!("name : ^{}*", literal(&phrase)))?;
+        // When every result is in the first non-exact tier, no tag
+        // posting can change its rank. Avoid traversing that FTS list.
+        if exact.is_empty() && starts == ids {
+            return Ok(ids);
+        }
         let tags = read(&format!("tags : ({all})"))?;
-        // Leave the common, already correctly ordered case in place.
-        if exact.is_empty()
-            && (starts == ids || starts.is_empty() && (tags.is_empty() || tags == ids))
-        {
+        if exact.is_empty() && starts.is_empty() && (tags.is_empty() || tags == ids) {
             return Ok(ids);
         }
         let mut buckets: [Vec<i64>; 4] = Default::default();

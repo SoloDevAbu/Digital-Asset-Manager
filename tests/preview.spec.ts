@@ -174,3 +174,81 @@ for (const file of ["Notes.pdf", "Locked.pdf"])
         );
     },
   );
+
+// Local, sustained Chromium ownership check. The release probes separately
+// measure process-tree memory without forcing garbage collection.
+if (process.env.DAM_RESOURCE_CYCLES)
+  test("mixed resource soak returns to grid with no pending IPC", async ({
+    page,
+  }) => {
+    const cycles = Number(process.env.DAM_RESOURCE_CYCLES);
+    expect(Number.isInteger(cycles) && cycles >= 10).toBe(true);
+    test.setTimeout(30000 * cycles);
+    await open(page);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".pv")).toHaveCount(0);
+    const client = await page.context().newCDPSession(page);
+    await page.evaluate(() => {
+      const win = window as any;
+      const api = win.__TAURI_INTERNALS__,
+        invoke = api.invoke;
+      win.pendingChecks = 0;
+      api.invoke = async (...args: any[]) => {
+        win.pendingChecks++;
+        try {
+          return await invoke(...args);
+        } finally {
+          win.pendingChecks--;
+        }
+      };
+    });
+    const input = page.getByLabel("Search assets");
+    for (let i = 1; i <= cycles; i++) {
+      await input.fill("Amber");
+      await input.fill("Pacific");
+      await expect(
+        page.locator('.grid-scroll[data-search="Pacific"] .tile').first(),
+      ).toContainText("Pacific");
+      await input.fill("");
+      await expect(
+        page.locator('.grid-scroll[data-search=""] .tile').first(),
+      ).toBeVisible();
+      await page.locator(".grid-scroll").evaluate(async (el) => {
+        for (let j = 0; j < 22; j++) {
+          el.scrollTop += 210;
+          await new Promise(requestAnimationFrame);
+        }
+        el.scrollTop = 0;
+      });
+      await tile(page, 0).click();
+      await button(page, "Gallery view").click();
+      await expect(page.locator(".stage img")).toBeVisible();
+      await tile(page, 0).dblclick();
+      await expect(page.locator(".rendered[data-ready]")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".pv")).toHaveCount(0);
+      await button(page, "Grid view").click();
+      await expect(tile(page, 0)).toBeInViewport();
+      if (i % 5 === 0 || i === cycles) {
+        await expect
+          .poll(() => page.evaluate(() => (window as any).pendingChecks))
+          .toBe(0);
+        expect(await page.locator(".tile").count()).toBeLessThan(140);
+        await client.send("HeapProfiler.collectGarbage");
+        const { usedSize, backingStorageSize } = await client.send(
+          "Runtime.getHeapUsage",
+        );
+        const { nodes, jsEventListeners } = await client.send(
+          "Memory.getDOMCounters",
+        );
+        console.log(
+          "mixed soak",
+          i,
+          usedSize,
+          backingStorageSize,
+          nodes,
+          jsEventListeners,
+        );
+      }
+    }
+  });

@@ -195,8 +195,9 @@ function Page({
       layer: TextLayer | undefined;
     const canvas = document.createElement("canvas"),
       text = document.createElement("div");
+    const pending = doc.getPage(n);
     async function render() {
-      const page = await doc.getPage(n);
+      const page = await pending;
       if (!live) return;
       const rotation = (page.rotate + angle) % 360;
       const shape = page.getViewport({ scale: 1, rotation });
@@ -251,10 +252,7 @@ function Page({
       layer?.cancel();
       canvas.width = canvas.height = 0;
       parent.replaceChildren();
-      void doc
-        .getPage(n)
-        .then((page) => page.cleanup())
-        .catch(() => {});
+      void pending.then((page) => page.cleanup()).catch(() => {});
     };
   }, [doc, n, w, h, angle, thumb, match]);
   return error ? (
@@ -360,14 +358,18 @@ function Reader({ doc }: { doc: PDFDocumentProxy }) {
       for (let i = 0; i < count; i++) {
         const n = ((page - 1 + i + Number(q === match)) % count) + 1;
         const p = await doc.getPage(n);
-        if (serial.current !== ticket) return;
-        const content = await p.getTextContent();
-        if (serial.current !== ticket) return;
-        const line = content.items
-          .map((x) => ("str" in x ? x.str : ""))
-          .join(" ")
-          .toLowerCase();
-        p.cleanup();
+        let line: string;
+        try {
+          if (serial.current !== ticket) return;
+          const content = await p.getTextContent();
+          if (serial.current !== ticket) return;
+          line = content.items
+            .map((x) => ("str" in x ? x.str : ""))
+            .join(" ")
+            .toLowerCase();
+        } finally {
+          p.cleanup();
+        }
         if (line.includes(q)) {
           highlight(q);
           go(n);

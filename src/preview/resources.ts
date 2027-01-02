@@ -105,8 +105,11 @@ export class Frames {
       const request = fetch(url, { signal: abort.signal })
         .then(async (res) => {
           if (!res.ok) throw Error();
+          if (abort.signal.aborted) return [];
+          const bytes = await res.arrayBuffer();
+          if (abort.signal.aborted) return [];
           const frames = unpack(
-            await res.arrayBuffer(),
+            bytes,
             res.headers.get("Content-Type")?.split(";")[0] || "image/jpeg",
           );
           if (!abort.signal.aborted) this.cache.set(key, frames);
@@ -213,4 +216,19 @@ export function retire(owner: Thumbs, pool: Frames) {
   const entry = pools.get(owner);
   if (entry?.pool === pool)
     entry.timer = window.setTimeout(() => pool.clear(), 12000);
+}
+
+// One URL per displayed frame for the active sequence. Pausing, changing
+// speed or moving focus between comparisons must not re-register all blobs.
+export function frameURLs(frames: Frame[]) {
+  const urls: string[] = [];
+  return {
+    at(index: number) {
+      return (urls[index] ??= URL.createObjectURL(frames[index].blob));
+    },
+    dispose() {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+      urls.length = 0;
+    },
+  };
 }
