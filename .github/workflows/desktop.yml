@@ -101,6 +101,8 @@ jobs:
         run: |
           test -s dist/index.html
           echo "digest=${{ hashFiles('dist/**') }}" >> "$GITHUB_OUTPUT"
+      - run: node --test scripts/notices.test.mjs
+        if: runner.os == 'Linux'
       - run: pnpm test
       - run: pnpm test:e2e
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
@@ -258,5 +260,13 @@ jobs:
             cmp "$installer" "$downloaded"
             if [[ "$downloaded" == *.dmg ]]; then
               hdiutil verify "$downloaded"
+              mount=$(mktemp -d)
+              hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$downloaded"
+              trap 'hdiutil detach "$mount"' EXIT
+              node scripts/check-production.mjs src-tauri/target/${{ matrix.target }}/release "$mount/Digital Asset Manager.app/Contents/Resources"
+            elif [[ "$downloaded" == *.deb ]]; then
+              unpacked=$(mktemp -d)
+              dpkg-deb -x "$downloaded" "$unpacked"
+              node scripts/check-production.mjs src-tauri/target/${{ matrix.target }}/release "$unpacked/usr/lib/Digital Asset Manager"
             fi
           done <<< "$INSTALLERS"

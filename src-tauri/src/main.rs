@@ -23,6 +23,7 @@ mod operations;
 mod organization;
 mod portable;
 mod preview;
+mod progress;
 mod registry;
 mod review;
 mod similar;
@@ -136,23 +137,18 @@ async fn page(
             // it before returning, including on interruption.
             let mapped =
                 query.mapped && start == 0 && (!query.text.is_empty() || query.rules.is_some());
-            if mapped {
-                lib.db.execute_batch("PRAGMA mmap_size=1073741824")?;
-            }
-            lib.db
-                .progress_handler(1000, Some(move || latest.load(SeqCst) != request))?;
-            // Counts, positions and metadata must share one WAL snapshot.
-            let result = (|| {
-                lib.db.execute_batch("BEGIN DEFERRED")?;
-                lib.page_at(query, start, limit, snapshot)
-            })();
-            lib.db.progress_handler(0, None::<fn() -> bool>)?;
-            if !lib.db.is_autocommit() {
-                lib.db.execute_batch("ROLLBACK")?;
-            }
-            if mapped {
-                lib.db.execute_batch("PRAGMA mmap_size=0")?;
-            }
+            let result = progress::scoped(
+                lib,
+                |lib| &mut lib.db,
+                1000,
+                mapped,
+                move || latest.load(SeqCst) != request,
+                |lib| {
+                    // Counts, positions and metadata must share one WAL snapshot.
+                    lib.db.execute_batch("BEGIN DEFERRED")?;
+                    lib.page_at(query, start, limit, snapshot)
+                },
+            );
             #[cfg(feature = "bench-ui")]
             if start == 0 && std::env::var_os("DAM_TRACE").is_some() {
                 if let Ok(page) = &result {
@@ -372,6 +368,10 @@ fn main() {
             window
                 .eval("window.__benchmark = true")
                 .expect("Enable benchmark");
+            #[cfg(feature = "bench-ui")]
+            if std::env::var_os("DAM_RESOURCE_TRACE").is_some() {
+                window.eval("window.__resourceTrace=true").unwrap();
+            }
             #[cfg(feature = "bench-ui")]
             if std::env::var_os("DAM_TEST_SOURCE").is_some() {
                 window.eval("window.__importBench=true").unwrap();

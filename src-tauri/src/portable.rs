@@ -102,11 +102,18 @@ fn cancellable<T>(
     f: impl FnOnce(&Connection) -> Result<T>,
 ) -> Result<T> {
     let stop = cancel.clone();
-    db.progress_handler(4096, Some(move || stop.load(Relaxed)))?;
-    let result = f(db);
-    db.progress_handler(0, None::<fn() -> bool>)?;
-    check(cancel)?;
-    result
+    crate::progress::scoped(
+        db,
+        |db| db,
+        4096,
+        false,
+        move || stop.load(Relaxed),
+        |db| {
+            let result = f(db)?;
+            check(cancel)?;
+            Ok(result)
+        },
+    )
 }
 
 pub fn measure(

@@ -125,20 +125,31 @@ pub fn cleanup(root: &Path, db: &Connection) -> Result<()> {
     }
     Ok(())
 }
+// Match the tempfile builder in import::prepare. Both recovery and health
+// must ignore unrelated files, links, reparse points and directories.
+pub fn import_part(entry: &fs::DirEntry) -> Result<bool> {
+    let name = entry.file_name();
+    let Some(token) = name
+        .to_str()
+        .and_then(|s| s.strip_prefix("dam-")?.strip_suffix(".part"))
+    else {
+        return Ok(false);
+    };
+    if token.len() != 16 || !token.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Ok(false);
+    }
+    let meta = entry.path().symlink_metadata()?;
+    Ok(meta.is_file() && !is_link(&meta))
+}
+
 pub fn recover(root: &Path, db: &Connection) -> Result<()> {
+    folder(&root.join("originals"))?;
     let stage = root.join("originals/.dam-staging");
     if stage.try_exists()? {
         folder(&stage)?;
         for e in fs::read_dir(stage)? {
             let e = e?;
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            if e.file_type()?.is_file()
-                && name.starts_with("dam-")
-                && name.ends_with(".part")
-                && name.len() == 25
-                && name.as_bytes()[4..20].iter().all(u8::is_ascii_alphanumeric)
-            {
+            if import_part(&e)? {
                 fs::remove_file(e.path())?;
             }
         }

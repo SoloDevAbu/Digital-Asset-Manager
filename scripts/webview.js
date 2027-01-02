@@ -417,6 +417,11 @@
           Object.entries(diagnostics).map(([k, v]) => [k, summary(v)]),
         ),
         times: summary(times),
+        worst: {
+          text: Math.max(...times),
+          filters: Math.max(...filters),
+          suggestions: Math.max(...suggest),
+        },
         filters: summary(filters),
         rapid: summary(rapid),
         suggest: summary(suggest),
@@ -554,6 +559,7 @@
       }
       metrics[mode] = {
         fps: 1000 / avg(times),
+        intervals: distribution(times),
         p95: times[304],
         slow: times.filter((t) => t > 25).length,
         peak,
@@ -1339,6 +1345,19 @@
     if (!find(".mode-Grid .tile"))
       throw new Error("Expected fresh Grid preferences at launch");
     await mark("grid");
+    if (window.__resourceTrace) {
+      const nav = performance.getEntriesByType("navigation")[0];
+      await mark(
+        "boot " +
+          JSON.stringify({
+            dom: nav?.domContentLoadedEventEnd,
+            load: nav?.loadEventEnd,
+            grid: performance.now(),
+            inline: typeof Uint8Array.prototype.toBase64 === "function",
+            documents: document.getElementsByTagName("*").length,
+          }),
+      );
+    }
     let grid;
     if (window.__benchmark) {
       await wait("footer .ready");

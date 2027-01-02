@@ -1,7 +1,8 @@
 // Check the exact uninstrumented build before uploading installers.
 // Never echo an offending bundle or the runner's environment.
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { checkNotices } from "./notices.mjs";
 import { join } from "node:path";
 
 const config = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
@@ -24,16 +25,13 @@ assert.deepEqual(capabilities, [
   },
 ]);
 const resources = config.bundle.resources;
-assert(resources.includes("RUNTIME-NOTICES.txt"));
-for (const resource of resources) {
-  assert.match(resource, /^[A-Z]+-NOTICES\.txt$/);
-  assert(statSync(join("src-tauri", resource)).size > 0);
-}
+checkNotices(resources, "src-tauri", process.argv[3]);
 function inspect(data) {
   for (const marker of [
     "NATIVE_SMOKE_PASSED",
     "finish_smoke",
     "DAM_TEST_LIBRARY",
+    "DAM_RESOURCE_TRACE",
     "DAM_TEST_SOURCE",
     "DAM_BROWSE_BENCH",
     "DAM_QUERY_PLAN",

@@ -285,6 +285,8 @@ pub async fn library_action(
     action: String,
     name: Option<String>,
 ) -> Reply<Option<Info>> {
+    #[cfg(feature = "bench-ui")]
+    let start = std::time::Instant::now();
     let app_for_job = app.clone();
     let view = job(&state, move |s| {
         let _gate = s.libraries.enter()?;
@@ -347,6 +349,10 @@ pub async fn library_action(
     }
     let epoch = view.active.as_ref().map_or(session + 1, |i| i.session);
     integrations::activate(&state, app, epoch);
+    #[cfg(feature = "bench-ui")]
+    if std::env::var_os("DAM_RESOURCE_TRACE").is_some() {
+        println!("LIBRARY action_us={}", start.elapsed().as_micros());
+    }
     Ok(view.active)
 }
 

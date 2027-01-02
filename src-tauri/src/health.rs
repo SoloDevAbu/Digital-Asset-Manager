@@ -69,9 +69,7 @@ fn interrupted(root: &Path, db: &Connection, cancel: &AtomicBool) -> Result<bool
         storage::folder(&stage)?;
         for item in fs::read_dir(stage)? {
             active(cancel)?;
-            let name = item?.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with("dam-") && name.ends_with(".part") {
+            if storage::import_part(&item?)? {
                 return Ok(true);
             }
         }

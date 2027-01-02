@@ -21,6 +21,8 @@ app = subprocess.Popen(
 )
 samples = []
 families = {}
+resources = {}
+trace_resources = os.environ.get("DAM_RESOURCE_TRACE") == "1"
 stage = "startup"
 passed = False
 
@@ -34,9 +36,14 @@ def monitor():
             parent = psutil.Process(app.pid)
             rss = pss = 0
             io = reads = 0
+            descriptors = threads = processes = 0
             breakdown = {}
             for proc in [parent] + parent.children(recursive=True):
                 if proc.name().startswith(("digital-asset", "WebKit", "gst-plugin", "gst-ptp")):
+                    if trace_resources:
+                        descriptors += proc.num_fds()
+                        threads += proc.num_threads()
+                        processes += 1
                     info = proc.memory_full_info()
                     rss += info.rss
                     pss += info.pss
@@ -53,6 +60,8 @@ def monitor():
                         row[i] += size
                     previous[proc.pid] = seconds
             if rss:
+                if trace_resources:
+                    resources.setdefault(stage, []).append((descriptors, threads, processes))
                 for family, values in breakdown.items():
                     families.setdefault((stage, family), []).append(values)
                 samples.append((stage, time.monotonic() - start, rss / 1048576,
@@ -87,4 +96,6 @@ for (key, family), group in families.items():
         print(key, family, "mean RSS/PSS/USS MiB",
               *(round(statistics.mean(col)/1048576, 1) for col in list(zip(*group))[:3]),
               "sampled CPU s", round(sum(row[3] for row in group), 2))
+for key, group in resources.items():
+    print(key, "FD/threads/processes peak", *(max(col) for col in zip(*group)), "last", *group[-1])
 sys.exit(app.wait() or int(not passed))

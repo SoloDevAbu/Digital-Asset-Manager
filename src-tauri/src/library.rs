@@ -182,6 +182,8 @@ pub fn create(parent: &Path, name: &str) -> Result<Library> {
 }
 
 pub fn open(root: &Path) -> Result<Library> {
+    #[cfg(feature = "bench-ui")]
+    let start = std::time::Instant::now();
     ensure!(
         root.is_dir(),
         "Library unavailable. Reconnect its drive or choose another folder."
@@ -213,7 +215,11 @@ pub fn open(root: &Path) -> Result<Library> {
         "Read-only library. Reconnect with write access."
     );
     let lock = lock_library(root).context("Cannot acquire a writable library lock")?;
+    #[cfg(feature = "bench-ui")]
+    let validated = start.elapsed();
     let mut db = writer(root)?;
+    #[cfg(feature = "bench-ui")]
+    let connected = start.elapsed();
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < 12 {
         let tx = db.transaction()?;
@@ -251,6 +257,15 @@ pub fn open(root: &Path) -> Result<Library> {
     }
     crate::storage::recover(root, &db)?;
     db.execute_batch("BEGIN IMMEDIATE; ROLLBACK;")?;
+    #[cfg(feature = "bench-ui")]
+    if std::env::var_os("DAM_RESOURCE_TRACE").is_some() {
+        println!(
+            "OPEN validate_us={} connect_us={} recovery_us={}",
+            validated.as_micros(),
+            (connected - validated).as_micros(),
+            (start.elapsed() - connected).as_micros()
+        );
+    }
     Ok(Library {
         manager: None,
         root: root.to_owned(),

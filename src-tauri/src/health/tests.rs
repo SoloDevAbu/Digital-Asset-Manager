@@ -200,3 +200,45 @@ fn symlinked_original_and_cache_directories_stay_untouched() -> Result<()> {
     assert_eq!(fs::read(tmp.path().join("Photo.jpg"))?, PHOTO);
     Ok(())
 }
+
+#[test]
+fn only_owned_interrupted_imports_are_reported_and_removed() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (lib, original) = seeded(tmp.path())?;
+    let stage = storage::staging(&lib.root)?;
+    let other = [
+        "dam-.part",
+        "dam-manual.part",
+        "dam-123456789012345.part",
+        "dam-12345678901234567.part",
+        "dam-12345678_1234567.part",
+        "dam-1234567890123456.part.bak",
+        "dam-12345678901234é.part",
+    ];
+    for name in other {
+        fs::write(stage.join(name), b"mine")?;
+    }
+    let dir = stage.join("dam-AAAAAAAAAAAAAAAA.part");
+    fs::create_dir(&dir)?;
+    #[cfg(unix)]
+    let link = stage.join("dam-0123456789abcdef.part");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&original, &link)?;
+    assert!(inspect_lib(&lib)?.issues.is_empty());
+    let part = stage.join("dam-AaZz0123456789ab.part");
+    fs::write(&part, b"interrupted")?;
+    assert!(inspect_lib(&lib)?
+        .issues
+        .iter()
+        .any(|s| s.contains("Interrupted")));
+    storage::recover(&lib.root, &lib.db)?;
+    assert!(!part.exists() && dir.is_dir());
+    assert!(inspect_lib(&lib)?.issues.is_empty());
+    for name in other {
+        assert_eq!(fs::read(stage.join(name))?, b"mine");
+    }
+    #[cfg(unix)]
+    assert!(link.is_symlink());
+    assert_eq!(fs::read(original)?, PHOTO);
+    Ok(())
+}
