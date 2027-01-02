@@ -172,14 +172,13 @@ impl Vault {
             storage::folder(data)?;
         }
         let id = registry::new_id()?;
-        let stage = tempfile::Builder::new()
-            .prefix(".creating-")
-            .tempdir_in(&self.root)?;
+        let stage = Stage::new(&self.root, ".creating-")?;
         let dir = stage.path();
         let data = dir.join("data");
         fs::create_dir(&data)?;
         storage::folder(&source.join("database"))?;
         file(&source.join(DB))?;
+        let catalog_key = registry::file_id(&source.join(DB))?;
         for suffix in ["-wal", "-shm", "-journal"] {
             ensure!(
                 !storage::linked(&source.join(format!("{DB}{suffix}"))),
@@ -197,7 +196,7 @@ impl Vault {
             }
         }
         let db_path = data.join(DB);
-        let copy = Connection::open(&db_path)?;
+        let mut copy = Connection::open(&db_path)?;
         copy.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-4096;")?;
         ensure!(
             !copy.query_row("SELECT EXISTS(SELECT 1 FROM pending)", [], |row| row
@@ -234,7 +233,7 @@ impl Vault {
         build.folder("metadata")?;
         // Legacy JPEG previews can be the only visual representation.
         build.folder("previews")?;
-        cancellable(&copy, cancel, || {
+        cancellable(&mut copy, cancel, |copy| {
             if caches {
                 let mut thumbs = copy.prepare("SELECT preview,edge FROM thumbnails")?;
                 let mut rows = thumbs.query([])?;
@@ -310,22 +309,17 @@ impl Vault {
             &|_, _| {},
         )?;
         registry::publish(dir, "check", b"verified")?;
-        for entry in walkdir::WalkDir::new(dir).contents_first(true).max_open(36) {
-            check(cancel)?;
-            let entry = entry?;
-            if entry.file_type().is_dir() {
-                sync_dir(entry.path())?;
-            }
-        }
+        stage.sync(cancel)?;
         ensure!(
-            registry::identity(&source)?.as_ref() == Some(&self.source),
-            "Source disconnected"
+            registry::identity(&source)?.as_ref() == Some(&self.source)
+                && registry::file_id(&source.join(DB))? == catalog_key,
+            "Source disconnected or changed"
         );
+        self.connected()?;
         check(cancel)?;
-        publish(dir, &self.root.join(&id))
-            .context("Could not publish the verified recovery point")?;
-        let _ = stage.keep();
-        sync_dir(&self.root)?;
+        stage
+            .publish(&self.root.join(&id))
+            .context("Could not confirm publication. Check backup history before retrying")?;
         progress(header.point.bytes, header.point.bytes);
         Ok(header.point)
     }

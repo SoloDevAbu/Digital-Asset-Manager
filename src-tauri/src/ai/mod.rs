@@ -255,9 +255,9 @@ fn dispatch(
         "search" => {
             let ticket = a.search.fetch_add(1, SeqCst) + 1;
             let current = || valid() && a.search.load(SeqCst) == ticket;
-            let db = library::writer(&library)?;
+            let mut db = library::writer(&library)?;
             let revision = a.search.clone();
-            db.progress_handler(5000, Some(move || revision.load(SeqCst) != ticket));
+            db.progress_handler(5000, Some(move || revision.load(SeqCst) != ticket))?;
             #[cfg(feature = "bench-ui")]
             let start = std::time::Instant::now();
             let vector = if id > 0 {

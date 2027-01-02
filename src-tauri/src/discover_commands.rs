@@ -24,7 +24,7 @@ pub async fn discover(
         if independent {
             let root = s.with(session, |lib| Ok(lib.root.clone()))?;
             let mut db = library::writer(&root)?;
-            db.progress_handler(1000, Some(move || generation.load(SeqCst) != token));
+            db.progress_handler(1000, Some(move || generation.load(SeqCst) != token))?;
             let tx = db.transaction()?;
             let result = discovery::dispatch(&tx, request)?;
             return s.with(session, |_| Ok(result));

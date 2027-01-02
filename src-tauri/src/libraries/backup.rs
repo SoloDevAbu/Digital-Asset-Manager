@@ -209,7 +209,7 @@ fn run(
             // Inspection also reports invalid manifests, so do not require
             // a valid source registration for this read-only probe.
             let _lease = operations::inspection(s, session)?;
-            view.health = Some(health::check(&e.path, cancel, progress)?);
+            view.health = Some(health::check(&e.path, &e.id, cancel, progress)?);
             return Ok(view);
         }
         "list" | "choose" | "save" => {
@@ -455,6 +455,10 @@ mod tests {
         let report = invoke(session, "health", None, None, None)?.health.unwrap();
         assert!(report.issues.iter().any(|s| s.contains("manifest")));
         assert!(invoke(session, "search", None, None, None).is_err());
+        fs::write(&manifest, &bytes)?;
+        registry::write_identity(&first.path, &registry::new_id()?)?;
+        let report = invoke(session, "health", None, None, None)?.health.unwrap();
+        assert!(report.issues.iter().any(|s| s.contains("manifest")));
         fs::write(&manifest, bytes)?;
         let v = invoke(session, "choose", None, None, Some(&base))?;
         assert!(v.same_volume);

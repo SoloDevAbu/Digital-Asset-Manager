@@ -97,20 +97,20 @@ fn walk(
 }
 
 fn cancellable<T>(
-    db: &Connection,
+    db: &mut Connection,
     cancel: &Arc<AtomicBool>,
-    f: impl FnOnce() -> Result<T>,
+    f: impl FnOnce(&Connection) -> Result<T>,
 ) -> Result<T> {
     let stop = cancel.clone();
-    db.progress_handler(4096, Some(move || stop.load(Relaxed)));
-    let result = f();
-    db.progress_handler(0, None::<fn() -> bool>);
+    db.progress_handler(4096, Some(move || stop.load(Relaxed)))?;
+    let result = f(db);
+    db.progress_handler(0, None::<fn() -> bool>)?;
     check(cancel)?;
     result
 }
 
 pub fn measure(
-    lib: &Library,
+    lib: &mut Library,
     cancel: &Arc<AtomicBool>,
     progress: impl Fn(u64, u64),
 ) -> Result<Storage> {
@@ -135,8 +135,8 @@ pub fn measure(
     })?;
     // AI data lives in SQLite. Count only those B-trees, once. Physical
     // journals, free pages and shared catalog structures remain in database.
-    cancellable(&lib.db, cancel, || {
-        let ai: u64 = lib.db.query_row(
+    cancellable(&mut lib.db, cancel, |db| {
+        let ai: u64 = db.query_row(
             "SELECT coalesce(sum(d.pgsize),0) FROM main.sqlite_schema t CROSS JOIN dbstat('main') d
              WHERE t.tbl_name GLOB 'ai_*' AND t.rootpage>0 AND d.name=t.name",
             [],
@@ -144,7 +144,7 @@ pub fn measure(
         )?;
         sizes.ai = ai.min(sizes.database);
         sizes.database -= sizes.ai;
-        let trash:u64=lib.db.query_row(
+        let trash:u64=db.query_row(
             "SELECT coalesce(sum(a.bytes),0) FROM assets a JOIN managed m ON m.asset=a.id WHERE a.trashed=1",[],|r|r.get(0))?;
         sizes.trash = trash.min(sizes.originals);
         sizes.originals -= sizes.trash;
@@ -316,10 +316,10 @@ fn payload(lib: &Library, stage: &Path, db: &Connection, meter: &mut Meter) -> R
     // case-sensitive destination and joins actual copies to catalog digests.
     db.execute_batch(
         "PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048;
-        CREATE TEMP TABLE proofs(key TEXT PRIMARY KEY,path TEXT,digest TEXT) WITHOUT ROWID;",
+        CREATE TEMP TABLE proofs(key TEXT PRIMARY KEY,path TEXT,digest TEXT,bytes INTEGER) WITHOUT ROWID;",
     )?;
     let tx = db.unchecked_transaction()?;
-    let mut add = tx.prepare("INSERT INTO temp.proofs VALUES (?,?,?)")?;
+    let mut add = tx.prepare("INSERT INTO temp.proofs VALUES (?,?,?,?)")?;
     let mut buffer = vec![0; 65536];
     walk(&lib.root, meter.cancel, |_, src, len| {
         if sidecar(&lib.root, src) {
@@ -345,7 +345,7 @@ fn payload(lib: &Library, stage: &Path, db: &Connection, meter: &mut Meter) -> R
             }
             None
         };
-        add.execute(rusqlite::params![path.to_lowercase(), path, digest])
+        add.execute(rusqlite::params![path.to_lowercase(), path, digest, len])
             .context("Cannot verify file list. Check free space and case conflicts")?;
         Ok(())
     })?;
@@ -355,7 +355,7 @@ fn payload(lib: &Library, stage: &Path, db: &Connection, meter: &mut Meter) -> R
 // The same join protects transfers and backup inventories, including Trash.
 fn check_proofs(tx: &Connection, cancel: &AtomicBool) -> Result<()> {
     let mut assets = tx.prepare(
-        "SELECT m.digest,m.ext,a.path,v.path,v.digest FROM managed m
+        "SELECT m.digest,m.ext,a.path,v.path,v.digest,v.bytes=a.bytes FROM managed m
         JOIN assets a ON a.id=m.asset LEFT JOIN temp.proofs v ON v.key=lower(a.path)",
     )?;
     let mut rows = assets.query([])?;
@@ -366,10 +366,27 @@ fn check_proofs(tx: &Connection, cancel: &AtomicBool) -> Result<()> {
         ensure!(
             r.get::<_, String>(2)? == path
                 && r.get::<_, Option<String>>(3)?.as_ref() == Some(&path)
-                && r.get::<_, Option<String>>(4)?.as_ref() == Some(&digest),
+                && r.get::<_, Option<String>>(4)?.as_ref() == Some(&digest)
+                && r.get::<_, bool>(5)?,
             "Missing or modified managed original"
         );
     }
+    // A managed-only join misses orphaned rows and legacy preview JPEGs.
+    // The latter can be the only surviving pixels, including in Trash.
+    ensure!(
+        !tx.prepare(
+            "SELECT 1 FROM assets a WHERE
+              (a.preview<0 AND a.preview<>-a.id)
+              OR ((a.preview<0 OR a.path GLOB 'originals/??/*')
+               AND NOT EXISTS (SELECT 1 FROM managed m WHERE m.asset=a.id))
+              OR (a.preview>=0 AND NOT EXISTS (
+                SELECT 1 FROM temp.proofs v
+                WHERE v.key='previews/'||a.preview||'.jpg' AND v.path=v.key AND v.bytes>0
+              )) LIMIT 1"
+        )?
+        .exists([])?,
+        "Missing or inconsistent managed file reference or legacy preview. Run Library Health."
+    );
     Ok(())
 }
 
@@ -396,6 +413,84 @@ fn publish(stage: &Path, dest: &Path) -> Result<()> {
         return Err(std::io::Error::last_os_error().into());
     }
     Ok(())
+}
+
+fn sync_dir(root: &Path) -> Result<()> {
+    #[cfg(unix)]
+    fs::File::open(root)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = root;
+    Ok(())
+}
+
+// TempDir normally deletes by pathname on drop. If a removable drive
+// disappears or is replaced, never publish or remove an unrelated folder
+// that happens to occupy the old path.
+struct Stage {
+    dir: tempfile::TempDir,
+    key: String,
+}
+
+impl Stage {
+    fn new(parent: &Path, prefix: &str) -> Result<Self> {
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+
+        let mut dir = builder.prefix(prefix).tempdir_in(parent)?;
+        dir.disable_cleanup(true);
+        let key = registry::file_id(dir.path())?;
+        Ok(Self { dir, key })
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn attached(&self) -> Result<()> {
+        storage::folder(self.path())?;
+        ensure!(
+            registry::file_id(self.path())? == self.key,
+            "Staging directory changed"
+        );
+        Ok(())
+    }
+
+    fn sync(&self, cancel: &AtomicBool) -> Result<()> {
+        self.attached()?;
+        #[cfg(unix)]
+        for entry in walkdir::WalkDir::new(self.path())
+            .follow_root_links(false)
+            .contents_first(true)
+            .max_open(36)
+        {
+            check(cancel)?;
+            let entry = entry?;
+            if entry.file_type().is_dir() {
+                storage::folder(entry.path())?;
+                sync_dir(entry.path())?;
+            }
+        }
+        check(cancel)
+    }
+
+    fn publish(self, target: &Path) -> Result<()> {
+        self.attached()?;
+        let parent = target.parent().context("Missing destination parent")?;
+        publish(self.path(), target)?;
+        sync_dir(parent)
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if self.attached().is_ok() {
+            self.dir.disable_cleanup(false);
+        }
+    }
 }
 
 fn current(lib: &Library) -> Result<String> {
@@ -441,21 +536,15 @@ pub fn copy(
     // One extra unit keeps the bar below 100% until the directory is visible.
     meter.total = meter.done.checked_add(1).context("Library too large")?;
     meter.done = 0;
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    let stage = builder.prefix(".dam-copy-").tempdir_in(&parent)?;
+    let stage = Stage::new(&parent, ".dam-copy-")?;
     snapshot(&lib.db, stage.path(), &mut meter)?;
     progress(meter.done, meter.total);
     check(cancel)?;
     {
-        let db = library::writer(stage.path())?;
-        cancellable(&db, cancel, || {
-            integrity(&db)?;
-            payload(lib, stage.path(), &db, &mut meter)
+        let mut db = library::writer(stage.path())?;
+        cancellable(&mut db, cancel, |db| {
+            integrity(db)?;
+            payload(lib, stage.path(), db, &mut meter)
         })?;
     }
     check(cancel)?;
@@ -482,15 +571,10 @@ pub fn copy(
     // Verify access, locking and WAL on the destination filesystem.
     drop(library::open(stage.path())?);
     ensure!(current(lib)? == id, "Library location changed");
-    check(cancel)?;
-    publish(stage.path(), &dest).context(
-        "Cannot publish without replacement. Use a new name on compatible local storage",
-    )?;
-    let _ = stage.keep();
-    #[cfg(unix)]
-    if let Ok(dir) = fs::File::open(&parent) {
-        let _ = dir.sync_all();
-    }
+    stage.sync(cancel)?;
+    stage
+        .publish(&dest)
+        .context("Cannot confirm publication. Check the destination before retrying")?;
     progress(meter.total, meter.total);
     Ok(dest)
 }

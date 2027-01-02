@@ -384,10 +384,10 @@ fn snapshot_interrupt_and_rebuild() -> Result<()> {
     )?;
     let cancel = Arc::new(AtomicBool::new(false));
     let signal = cancel.clone();
-    l.db.progress_handler(100, Some(move || signal.load(SeqCst)));
-    let broad = |progress: &mut dyn FnMut(&[Value])| {
+    l.db.progress_handler(100, Some(move || signal.load(SeqCst)))?;
+    let broad = |db: &rusqlite::Connection, progress: &mut dyn FnMut(&[Value])| {
         search::rank(
-            &l.db,
+            db,
             VISION,
             query(""),
             0,
@@ -398,7 +398,7 @@ fn snapshot_interrupt_and_rebuild() -> Result<()> {
             progress,
         )
     };
-    let result = broad(&mut |hits| {
+    let result = broad(&l.db, &mut |hits| {
         assert_eq!(hits[0]["id"], 8192);
         cancel.store(true, SeqCst);
     });
@@ -408,16 +408,16 @@ fn snapshot_interrupt_and_rebuild() -> Result<()> {
         error.sqlite_error_code(),
         Some(rusqlite::ErrorCode::OperationInterrupted)
     );
-    l.db.progress_handler(0, None::<fn() -> bool>);
+    l.db.progress_handler(0, None::<fn() -> bool>)?;
     assert!(l.db.is_autocommit());
     let writer = library::writer(&l.root)?;
-    let result = broad(&mut |_| {
+    let result = broad(&l.db, &mut |_| {
         writer
             .execute("UPDATE assets SET trashed=1 WHERE id=8300", [])
             .unwrap();
     })?;
     assert_eq!(result[0]["id"], 8300);
-    assert_eq!(broad(&mut |_| {})?[0]["id"], 8299);
+    assert_eq!(broad(&l.db, &mut |_| {})?[0]["id"], 8299);
     index::clear(&mut l.db, "vision")?;
     index::store(&mut l.db, VISION, 1, "hash1", Some((vec![1; 512], vec![])))?;
     drop(writer);

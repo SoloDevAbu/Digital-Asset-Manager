@@ -4,7 +4,7 @@ use super::*;
 use std::{
     io::{BufRead, BufReader, Write},
     net::{SocketAddr, TcpListener, TcpStream},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub fn listen(source: &mut Source) -> Result<()> {
@@ -37,6 +37,22 @@ pub fn listen(source: &mut Source) -> Result<()> {
     Ok(())
 }
 
+// A socket timeout alone bounds a single read, not the full header. Check
+// the lease and total deadline on every refill, including partial lines.
+struct Headers<'a, R> {
+    input: R,
+    stop: &'a AtomicBool,
+    deadline: Instant,
+}
+impl<R: Read> Read for Headers<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.stop.load(Relaxed) || Instant::now() >= self.deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.input.read(buf)
+    }
+}
+
 fn transfer(
     peer: &mut TcpStream,
     addr: SocketAddr,
@@ -48,7 +64,11 @@ fn transfer(
 ) -> Result<()> {
     peer.set_read_timeout(Some(Duration::from_millis(500)))?;
     peer.set_write_timeout(Some(Duration::from_millis(500)))?;
-    let mut reader = BufReader::new((&mut *peer).take(16384));
+    let mut reader = BufReader::new(Headers {
+        input: (&mut *peer).take(16384),
+        stop,
+        deadline: Instant::now() + Duration::from_secs(2),
+    });
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let mut req = line.split_whitespace();
@@ -60,11 +80,11 @@ fn transfer(
     let head = method == "HEAD";
     let mut host = false;
     let mut requested = None;
-    let start = std::time::Instant::now();
+
     loop {
         line.clear();
         ensure!(
-            reader.read_line(&mut line)? > 0 && start.elapsed().as_secs() < 2,
+            reader.read_line(&mut line)? > 0 && !stop.load(Relaxed),
             "Incomplete headers"
         );
         if line == "\r\n" {
@@ -108,7 +128,30 @@ fn transfer(
         if n == 0 {
             break;
         }
-        peer.write_all(&buf[..n])?;
+        let mut remaining = &buf[..n];
+        while !remaining.is_empty() && !stop.load(Relaxed) {
+            let sent = peer.write(remaining)?;
+            ensure!(sent != 0, "Media stream closed");
+            remaining = &remaining[sent..];
+        }
     }
     Ok(())
+}
+
+#[test]
+fn header_deadline_and_revocation_apply_before_every_read() {
+    let stop = AtomicBool::new(false);
+    let mut headers = Headers {
+        input: &b"request"[..],
+        stop: &stop,
+        deadline: Instant::now() + Duration::from_secs(2),
+    };
+    let mut buf = [0];
+    headers.read_exact(&mut buf).unwrap();
+    stop.store(true, Relaxed);
+    assert!(headers.read(&mut buf).is_err());
+    stop.store(false, Relaxed);
+    headers.deadline = Instant::now();
+    assert!(headers.read(&mut buf).is_err());
+    assert_eq!(headers.input, b"equest");
 }

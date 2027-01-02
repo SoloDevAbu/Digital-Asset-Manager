@@ -109,3 +109,43 @@ it("pins the tile the user saw when import prepends before React commits", async
   pages.invalidate();
   expect((await pages.read(0)).items[0].id).toBe(39);
 });
+
+it("settles late loads and drops listeners when a library closes during IPC", async () => {
+  let finish!: (bytes: ArrayBuffer) => void;
+  const read = vi.fn(
+    () =>
+      new Promise<ArrayBuffer>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: read } });
+  const cache = new Thumbs(1, 1, 64, 32);
+  const stale = vi.fn(),
+    late = vi.fn(),
+    cleanup = vi.fn();
+  cache.load(1, 128, 2, stale);
+  await Promise.resolve();
+  cache.dispose();
+  cache.load(1, 128, 2, late);
+  cache.onDispose(cleanup);
+  finish(new ArrayBuffer(8));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(late).toHaveBeenCalledWith(null);
+  expect(cleanup).toHaveBeenCalledTimes(1);
+  expect(stale).not.toHaveBeenCalled();
+  expect(cache.pending()).toBe(0);
+});
+
+it("a stale unsubscribe cannot drop a replacement thumbnail request", async () => {
+  const read = vi.fn(async () => new ArrayBuffer(8));
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: read } });
+  const cache = new Thumbs(1, 1, 64, 32);
+  const stop = cache.load(1, 128, 2, () => {});
+  stop?.();
+  const done = vi.fn();
+  cache.load(1, 128, 2, done);
+  stop?.();
+  await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+  cache.dispose();
+});

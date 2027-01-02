@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   Pause,
@@ -21,6 +21,30 @@ type Analysis = {
   rate: number;
   channels: number;
 };
+// Do not reconcile 192 bars on every timeupdate for long audio.
+const Wave = memo(function Wave({
+  peaks,
+  played,
+}: {
+  peaks: number[];
+  played: number;
+}) {
+  return (
+    <svg viewBox="0 0 768 90" aria-label="Audio waveform">
+      {peaks.map((v, i) => (
+        <rect
+          key={i}
+          x={4 * i}
+          width="2.7"
+          rx="1.35"
+          y={44 - v / 6}
+          height={2 + v / 3}
+          fill={i < played ? "var(--accent)" : "var(--muted)"}
+        />
+      ))}
+    </svg>
+  );
+});
 function AudioArt({ a, src, t }: { a: Asset; src: Source; t: number }) {
   const [info, set] = useState<Analysis>();
   const [cover, art] = useState("");
@@ -60,19 +84,7 @@ function AudioArt({ a, src, t }: { a: Asset; src: Source; t: number }) {
           : ""}
       </small>
       {info?.peaks.length ? (
-        <svg viewBox="0 0 768 90" aria-label="Audio waveform">
-          {info.peaks.map((v, i) => (
-            <rect
-              key={i}
-              x={4 * i}
-              width="2.7"
-              rx="1.35"
-              y={44 - v / 6}
-              height={2 + v / 3}
-              fill={i / 192 < t ? "var(--accent)" : "var(--muted)"}
-            />
-          ))}
-        </svg>
+        <Wave peaks={info.peaks} played={Math.ceil(t * 192)} />
       ) : (
         <small>Waveform unavailable or loading</small>
       )}
@@ -113,11 +125,11 @@ export default function Player({ a, full }: { a: Asset; full: () => void }) {
     const el = ref.current;
     if (!el) return;
     if (el.paused)
-      void el
-        .play()
-        .catch(() =>
-          fail("Playback failed. Try opening this file externally."),
-        );
+      void el.play().catch((error) => {
+        // pause() and load() intentionally interrupt a pending play().
+        if (ref.current === el && error?.name !== "AbortError")
+          fail("Playback failed. Try opening this file externally.");
+      });
     else el.pause();
   }
   function jump(n: number) {
@@ -127,7 +139,7 @@ export default function Player({ a, full }: { a: Asset; full: () => void }) {
   }
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!src || !el) return;
+    if (!src || !el) return () => clearTimeout(timer.current);
     el.src = src.url;
     el.volume = volume;
     return () => {

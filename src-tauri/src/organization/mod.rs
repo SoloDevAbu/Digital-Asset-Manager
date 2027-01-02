@@ -210,7 +210,7 @@ pub async fn organize(
         })?;
         let mut db = library::writer(&root)?;
         let cancel = s.cancel_edit.clone();
-        db.progress_handler(10000, Some(move || cancel.load(SeqCst)));
+        db.progress_handler(10000, Some(move || cancel.load(SeqCst)))?;
         write(&mut db, &request, &ids, revision, |pct| {
             ensure!(!s.cancel_edit.load(SeqCst), "Edit cancelled");
             if pct > 0 {

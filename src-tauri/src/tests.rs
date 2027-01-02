@@ -4,6 +4,8 @@ use rusqlite::params;
 
 #[test]
 fn migration_reopens_and_rejects_future_formats() -> Result<()> {
+    // RUSTSEC-2026-0459. Every platform must link a fixed SQLite WAL reader.
+    assert!(rusqlite::version_number() >= 3_054_000);
     let dir = tempfile::tempdir()?;
     let lib = create(dir.path(), "Studio")?;
     assert_eq!(lib.info(1)?.counts["all"], 0);
